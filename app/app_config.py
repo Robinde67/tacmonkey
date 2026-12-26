@@ -32,7 +32,7 @@ def _numpy():
 
 cv2 = _Lazy(_cv2)
 np = _Lazy(_numpy)
-VERSION = "2.9.0"     # TACMonkey release (the setup and the window show it)
+VERSION = "3.0.0"     # TACMonkey release (the setup and the window show it)
 MOD_VERSION = "1.3.6"  # TAC Auto Tap version shipped with this release (release/build.py checks it)
 WINDOW_TITLE = "The Alchemist Code"
 # 2.9: where the farm stats go (stats.py). A publishable key, made to sit in an app: it can add rows
