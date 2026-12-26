@@ -5,8 +5,11 @@
 //            "gained","items":[{"id","name","num","kind"}]}]}
 //   btlid is a new number for each battle; while one loads it is 0 or the units aren't there yet.
 //   After a battle the old one stays until the next: compare btlid.
-// This is the one file that uses the game's own classes. If a game update changes them, "drops"
-// answers "err ..." and everything else in the mod still works.
+//   battle -> ok {"btlid":N,"started":BOOL,"over":BOOL,"auto":BOOL,"multi":BOOL,"shown":BOOL,"asked":BOOL}
+//   over: its result is being sent or was (the results screen). auto: the battle plays itself;
+//   shown / asked: what the auto button shows, and a switch the battle hasn't taken yet.
+// This is the one file that uses the game's own classes. If a game update changes them, these two
+// answer "err ..." and everything else in the mod still works.
 using System;
 using System.Text;
 using SRPG;
@@ -18,6 +21,21 @@ internal static class BattleDrops
     private static string Q(string s) => "\"" + (s ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", " ") + "\"";
     private static string Try(Func<string> f) { try { return f(); } catch (Exception e) { return Q("err " + e.GetType().Name); } }
     private static string B(bool b) => b ? "true" : "false";
+
+    public static string State()
+    {
+        var scene = SceneBattle.Instance;
+        if (scene == null) return "none no battle scene";
+        var core = scene.mBattle;
+        if (core == null) return "none no battle yet";
+        return "ok {\"btlid\":" + core.BtlID +
+               ",\"started\":" + B(scene.QuestStart) +
+               ",\"over\":" + B(scene.mQuestResultSending || scene.mQuestResultSent) +
+               ",\"auto\":" + B(core.IsAutoBattle) +
+               ",\"multi\":" + B(core.IsMultiPlay || core.IsMultiVersus || core.IsMultiTower) +
+               ",\"shown\":" + Try(() => B(SceneBattle.Instance.IsAutoForDisplay)) +
+               ",\"asked\":" + Try(() => B(core.RequestAutoBattle)) + "}";
+    }
 
     public static string Read()
     {

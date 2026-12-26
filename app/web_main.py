@@ -1,12 +1,9 @@
-"""TACMonkey 2.0: the WebView2 window (pywebview) over app/web, with api.Api as its Python side.
+"""TACMonkey's window: a WebView2 window (pywebview) over app/web, with api.Api as its Python side.
 
-TACMonkey.exe (farm_ui.pyw) opens this window unless:
-  - it was started with --classic (Settings > Open the old window), or
-  - "Start in the old window" is on (ui_settings "classic_window"), or
-  - this PC can't show it: no pywebview, or no Microsoft Edge WebView2 Runtime.
-Then the 1.9 Tk window opens instead, on the same folder and settings.
+start() opens it (TACMonkey.exe is tacmonkey_web.pyw). There is no other window since 3.0, so what
+can keep it from opening is said in a message box: no Microsoft Edge WebView2 Runtime on this PC
+(with the way to Microsoft's download page), or an error (details in errors.log).
 """
-import json
 import sys
 import winreg
 
@@ -15,6 +12,7 @@ import app_config
 WEB = app_config.RES_DIR / "web" / "index.html"
 # Microsoft Edge WebView2 Runtime's id under EdgeUpdate\Clients (machine-wide or per-user)
 WEBVIEW2 = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+DOWNLOAD = "https://developer.microsoft.com/en-us/microsoft-edge/webview2/consumer/"
 
 
 def webview2_version():
@@ -33,46 +31,61 @@ def webview2_version():
     return None
 
 
-def classic_wanted():
-    if "--classic" in sys.argv:
-        return True
-    try:
-        s = json.loads((app_config.APP_DIR / "ui_settings.json").read_text(encoding="utf-8"))
-        return bool(s.get("classic_window"))
-    except (OSError, ValueError, AttributeError):
-        return False
-
-
-def old_window_failed(e):
-    """The old window crashed while opening: say so, and turn "Start in the old window" off, or
-    TACMonkey could never open again."""
+def loader_version():
+    """The same from Microsoft's own loader, which pywebview brings along: it also finds a runtime
+    that isn't in the usual registry keys. None when it finds none, or can't be asked."""
     import ctypes
-    more = ""
+    import os
+    import platform
+    arch = {"AMD64": "win-x64", "ARM64": "win-arm64"}.get(platform.machine(), "win-x86")
     try:
-        f = app_config.APP_DIR / "ui_settings.json"
-        s = json.loads(f.read_text(encoding="utf-8"))
-        if s.get("classic_window"):
-            s["classic_window"] = False
-            f.write_text(json.dumps(s, indent=2), encoding="utf-8")
-            more = " \"Start in the old window\" is now off, so TACMonkey opens the new window."
-    except (OSError, ValueError, AttributeError):
-        pass
-    ctypes.windll.user32.MessageBoxW(
-        0, f"The old window couldn't open: {e!r}\n\nThe details are in errors.log in "
-           f"{app_config.APP_DIR}.{more}", "TACMonkey", 0x10)
+        import webview
+        dll = ctypes.WinDLL(os.path.join(os.path.dirname(webview.__file__), "lib", "runtimes", arch,
+                                         "native", "WebView2Loader.dll"))
+        found = ctypes.c_void_p()
+        ask = dll.GetAvailableCoreWebView2BrowserVersionString
+        ask.argtypes, ask.restype = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_void_p)], ctypes.c_long
+        if ask(None, ctypes.byref(found)) != 0 or not found.value:
+            return None
+        version = ctypes.wstring_at(found.value)
+        free = ctypes.windll.ole32.CoTaskMemFree
+        free.argtypes = [ctypes.c_void_p]
+        free(found)
+        return version or None
+    except (ImportError, OSError, AttributeError):
+        return None
 
 
-def can_run():
-    """(True, "") if the 2.0 window should open, else (False, why)."""
-    if classic_wanted():
-        return False, ""
+def box(text, kind=0x10):
+    """A Windows message box; kind 0x10: an error with OK, 0x34: a question with Yes / No.
+    True for Yes."""
+    import ctypes
+    return ctypes.windll.user32.MessageBoxW(None, text, "TACMonkey", kind | 0x10000) == 6
+
+
+def start():
+    """Open the window; returns the exit code (1: it couldn't, and a message said why)."""
     try:
         import webview  # noqa: F401
+        if not (webview2_version() or loader_version()):
+            return no_webview2()
+        main()
+        return 0
     except Exception as e:
-        return False, f"pywebview didn't load ({e!r})"
-    if not webview2_version():
-        return False, "the Microsoft Edge WebView2 Runtime isn't installed on this PC"
-    return True, ""
+        app_config.log_error("TACMonkey, opening the window")
+        box(f"TACMonkey couldn't open: {e!r}\n\nThe details are in errors.log in "
+            f"{app_config.APP_DIR}.")
+        return 1
+
+
+def no_webview2():
+    app_config.log_note("Microsoft Edge WebView2 Runtime isn't installed: TACMonkey can't open")
+    if box("TACMonkey's window needs Microsoft Edge WebView2, a free part of Windows that isn't on "
+           "this PC.\n\nOpen Microsoft's download page now? Install it (the Evergreen "
+           "Bootstrapper), then start TACMonkey again.", 0x34):
+        import webbrowser
+        webbrowser.open(DOWNLOAD)
+    return 1
 
 
 def free_port(first=42001):

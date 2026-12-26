@@ -92,6 +92,16 @@ STUCK_DIR = APP_DIR / "stuck"
 ERROR_LOG = APP_DIR / "errors.log"   # full details of unexpected errors (newest last)
 
 
+def log_note(text):
+    """One line in errors.log for a problem without an exception."""
+    import time
+    try:
+        with ERROR_LOG.open("a", encoding="utf-8") as f:
+            f.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} {text} (TACMonkey {VERSION}) ---\n\n")
+    except OSError:
+        pass
+
+
 def log_error(where):
     """Append the current exception's full traceback to errors.log; returns the file's name.
     Call it inside an except block."""

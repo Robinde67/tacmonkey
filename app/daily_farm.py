@@ -779,6 +779,7 @@ class DailyFarm(VcrFarm):
                 if went and self.left_battle(name, done, runs):   # 3.0, the box farm: retreated
                     fought, went, last = False, False, None
                     continue
+                self.keep_auto()
                 fought = fought or went and stuck_for >= self.FOUGHT
                 if stuck_for > BATTLE_MAX:
                     raise RuntimeError("the battle has been going for 30 minutes - is auto on?")

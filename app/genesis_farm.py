@@ -23,6 +23,7 @@ import threading
 import time
 
 import app_config
+import battle
 import event_scan
 import gamewin
 import notify
@@ -344,6 +345,17 @@ class GenesisFarm(ModClient):
         if not e:
             raise RuntimeError(f"{what} wasn't on screen to tap")
         return self.tap((e["x"], e["y"]))
+
+    _fight = None
+
+    def keep_auto(self):
+        """3.0, a battle is on: with "Keep auto on in battles", auto is turned on if it's off."""
+        if not battle.keep_on():
+            return
+        if self._fight is None:
+            self._fight = battle.Battle(self.send, self.elements, lambda e: self.press(e, "Auto"),
+                                        self.log, self.send("ping"))
+        self._fight.keep_auto()
 
     def find_ok(self, wait=0.0):
         """The OK button of the open dialog (either width of "OK"), waiting up to `wait` s."""

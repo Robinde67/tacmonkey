@@ -40,7 +40,7 @@ NOTICE = """TACMonkey setup - third-party parts
 
 TACMonkey app (TACMonkey.exe): built with PyInstaller; includes Python (PSF License),
 OpenCV (Apache 2.0), NumPy (BSD), pywebview (BSD-3-Clause), pythonnet (MIT) and the
-Titillium Web font (SIL Open Font License 1.1, app/web/fonts/OFL.txt). The 2.0 window runs in
+Titillium Web font (SIL Open Font License 1.1, app/web/fonts/OFL.txt). Its window runs in
 Microsoft Edge WebView2, which Windows provides; it isn't included.
 
 Il2CppInterop.Generator.dll: a modified copy of Il2CppInterop 1.5.3 (commit dbda1cb),
@@ -86,9 +86,6 @@ def main():
     if not dotnet and not os.environ.get("TAC_MOD_DLL"):
         sys.exit("dotnet not found - install the .NET 8 SDK or set DOTNET to dotnet.exe")
     print(f"TACMonkey {version}, mod {mod_version}")
-    # grey text stays short (tools/subtext_check.py: no grey label over 12 words)
-    if subprocess.run([sys.executable, str(REPO / "tools" / "subtext_check.py")]).returncode:
-        sys.exit("A grey label is too long (see above) - shorten it or fold it into its control.")
 
     shutil.rmtree(BUILD, ignore_errors=True)
     PAYLOAD.mkdir(parents=True)
@@ -132,11 +129,11 @@ def main():
                "--add-data", f"{REPO / 'app' / 'genesis_extra.json'};.",
                "--add-data", f"{REPO / 'app' / 'launcher_play.png'};.",   # start_game: the launcher's Play
                "--add-data", f"{REPO / 'app' / 'portraits'};portraits",   # Box events tab pictures
-               "--add-data", f"{REPO / 'app' / 'web'};web",   # the 2.0 window's pages and font
+               "--add-data", f"{REPO / 'app' / 'web'};web",   # the window's pages and font
                "--add-data", f"{REPO / 'data' / 'screen_map.json'};.",   # the navigator's menu map
                "--add-data", f"{REPO / 'data' / 'archive_names.json'};.",   # the Event Archives' names
                *(["--add-data", f"{live};."] if live.exists() else []),   # box events at release
-               REPO / "app" / "farm_ui.pyw"])
+               REPO / "app" / "tacmonkey_web.pyw"])
     app = BUILD / "app" / "TACMonkey"
     # OpenCV's FFmpeg library is only for reading and writing video, which the app never does
     for f in app.glob("_internal/cv2/opencv_videoio_ffmpeg*.dll"):

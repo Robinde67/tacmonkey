@@ -1469,6 +1469,100 @@ def t_chore_that_starts_where_you_are():
     a.chore_delete(t["chore"])
 
 
+def t_pushed_scripts_are_offered_once():
+    """3.0: the old window asked about scripts pushed from the Dev page; now this one does."""
+    import live_data
+    import script_share
+    import script_store
+    a = fresh()
+    src = script_store.script_dir("Pushed src")
+    src.mkdir(parents=True, exist_ok=True)
+    import cv2
+    import numpy as np
+    cv2.imwrite(str(src / "ok.png"), np.random.randint(0, 255, (20, 40, 3), np.uint8))
+    (src / "script.json").write_text('{"use": ["Pushed src/ok"]}', encoding="utf-8")
+    raw = []
+
+    def fetch(sc, timeout=15):
+        if not raw:
+            raise live_data.LiveError("no internet")
+        return raw[0]
+    data = {"scripts": {"s1": {"name": "Farm it", "note": "faster", "version": 2, "path": "x"},
+                        "s2": {"name": "Other", "version": 1, "path": "y"}}}
+
+    def ask():
+        a._offers = a._new_scripts(data)
+        return [(o["sid"], o["update"]) for o in a._offers]
+    real, live_data.fetch_script = live_data.fetch_script, fetch
+    try:
+        assert ask() == [("s1", False), ("s2", False)]
+        assert a.poll()["offer"] == {"sid": "s1", "name": "Farm it", "note": "faster", "update": False}
+        assert a.script_offer("s1", "later") == {"ok": True} and a.poll()["offer"]["sid"] == "s2"
+        a.script_offer("s2", "never")
+        assert a.poll()["offer"] is None
+        assert ask() == [("s1", False)]                  # not now: asked again on the next start
+        assert "no internet" in a.script_offer("s1", "add")["error"]
+        assert ask() == [("s1", False)]                  # it wasn't added: still asked
+        raw.append(_shared("Pushed src"))
+        assert a.script_offer("s1", "add")["name"] == "Farm it", a._runner.messages()[-1]
+        assert "Farm it" in script_store.list_scripts() and ask() == []
+        data["scripts"]["s1"]["version"] = 3
+        data["scripts"]["s2"]["version"] = 9
+        assert ask() == [("s1", True)]                   # a new version; "never" stays never
+    finally:
+        live_data.fetch_script = real
+        for n in ("Pushed src", "Farm it"):
+            shutil.rmtree(script_store.script_dir(n), ignore_errors=True)
+    assert script_share.SHARE_EXT
+
+
+def _shared(name):
+    """A script exported as its .tacscript bytes."""
+    import script_share
+    out = DATA / f"shared{script_share.SHARE_EXT}"
+    script_share.export_script(name, str(out))
+    return out.read_bytes()
+
+
+def t_the_two_battle_settings():
+    a = fresh()
+    v = a.settings_view()
+    assert v["keep_auto"] is False and v["picture_after"] == 5 and "classic_window" not in v
+    assert a.set("keep_auto", True)["keep_auto"] is True
+    assert [a.set("picture_after", x)["picture_after"] for x in ("12", "", 0, 9999)] == [12, 5, 1, 120]
+    assert a.set("classic_window", True) is False
+    a.set("picture_after", 3)
+    import battle
+    assert battle.keep_on() and battle.picture_after() == 180     # what the farms read
+
+
+def t_what_keeps_the_window_from_opening():
+    """3.0: no second window any more, so each reason is said."""
+    import webbrowser
+    import web_main as w
+    said, opened, yes = [], [], [False]
+    keep = w.webview2_version, w.loader_version, w.main, w.box, webbrowser.open
+    w.box = lambda text, kind=0x10: said.append(text) or (kind == 0x34 and yes[0])
+    webbrowser.open = opened.append
+    w.main = lambda: said.append("opened")
+    try:
+        w.webview2_version, w.loader_version = (lambda: None), (lambda: "120.0")
+        assert w.start() == 0 and said == ["opened"]            # the loader knows better
+        w.loader_version = lambda: None
+        assert w.start() == 1 and "WebView2" in said[-1] and not opened
+        yes[0] = True
+        assert w.start() == 1 and opened == [w.DOWNLOAD]
+        w.webview2_version = lambda: "120.0"
+
+        def crash():
+            raise ValueError("boom")
+        w.main = crash
+        assert w.start() == 1 and "boom" in said[-1] and "errors.log" in said[-1]
+        assert "boom" in w.app_config.ERROR_LOG.read_text(encoding="utf-8")
+    finally:
+        w.webview2_version, w.loader_version, w.main, w.box, webbrowser.open = keep
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("t_") and callable(f)]
     bad = 0

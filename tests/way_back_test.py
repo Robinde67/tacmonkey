@@ -280,16 +280,16 @@ def t_a_stuck_script_says_what_the_game_does():
                 clock[0] += 10
                 s.look()
         wait(3700)
-        assert "doesn't answer" in said[0] and "stuck folder" in said[0], said
-        assert len(said) == 3 and "60 min" in said[-1], said          # not every minute
+        assert "doesn't answer" in said[0] and "stuck folder" in said[1], said    # 3.0: later
+        assert len(said) == 4 and "60 min" in said[-1], said          # not every minute
         assert sent.count("list") <= 62
         answer[0] = json.dumps([el("Movie(Clone)/screen", on=False)])
         wait(180)
-        assert "nothing to press" in said[-1] and "tap 0.5000 0.5000" in sent, (said, sent[-4:])
+        assert "nothing to press" in said[-2] and "tap 0.5000 0.5000" in sent, (said, sent[-4:])
         n = len(sent)
         answer[0] = json.dumps(TITLE)
         wait(60)
-        assert said[-1].startswith("Still nothing recognised: the game shows SRPG_TITLE"), said
+        assert said[-2].startswith("Still nothing recognised: the game shows SRPG_TITLE"), said
         assert not any(c.startswith("tap") for c in sent[n:]), sent[n:]     # something to press: hands off
     finally:
         farm.time, gamewin.mod_send, gamewin.mod_error, popup_watch.mod_shot = keep

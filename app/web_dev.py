@@ -1,7 +1,7 @@
 """The Dev page of the 2.2 window (Api mixes this in): scan box events from the game, name them,
 mark main units and pictures, publish them, the clearing order and scripts for everyone.
 
-The same files as the old window's Dev page: box_draft.json (scanned, not published yet),
+Its files: box_draft.json (scanned, not published yet),
 dev.json (the GitHub token, never sent to the page), the live box_events.json. Scans and
 publishes run as a job on the Runner (Stop / F9 work, one thing at a time).
 """
@@ -97,7 +97,7 @@ class DevMixin:
                 "scripts": script_store.list_scripts(),
                 "pushed": [{"sid": k, "name": s.get("name"), "version": s.get("version")}
                            for k, s in (lv.get("scripts") or {}).items()],
-                "texts": len(lv.get("texts") or {}), "updated": lv.get("updated") or "",
+                "updated": lv.get("updated") or "",
                 "live": len(live), "seen": [{"eid": e, "first": f} for e, f in seen.items()],
                 "tabs": list(TABS), "messages": self._runner.messages()}
 
@@ -216,13 +216,7 @@ class DevMixin:
     def _published(self, r, result):
         url, data = result
         self._box.reload(data)
-        try:
-            import texts
-            texts.set_live(data.get("texts"))
-        except Exception:
-            pass
-        seen = self._s.get("scripts_seen")
-        seen = seen if isinstance(seen, dict) else {}
+        seen = self._seen_scripts()
         seen.update({sid: sc["version"] for sid, sc in data.get("scripts", {}).items()
                      if seen.get(sid) != "never"})
         self._s["scripts_seen"] = seen
@@ -234,7 +228,7 @@ class DevMixin:
 
     def dev_scan(self, tab="Hard", expect=None):
         """With an event's map open in the game: read every stage of the tab, then go Back to
-        learn which list it's opened from (the old window's Scan the open map)."""
+        learn which list it's opened from."""
         tab = tab if tab in TABS else "Hard"
 
         def work(r):

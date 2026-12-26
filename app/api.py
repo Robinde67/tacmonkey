@@ -24,6 +24,7 @@ import time
 import uuid
 
 import app_config
+import battle
 import box_farm
 import box_retreat
 import chores
@@ -32,6 +33,7 @@ import genesis_farm
 import guard
 import item_goal
 import live_data
+import pictures
 import script_store
 import shop_model
 import stats
@@ -354,6 +356,7 @@ class Api(EditorMixin, DevMixin):
         self._update = None
         self._update_info = None
         self._update_setup = None
+        self._offers = []        # scripts the developer pushed, to ask about
         self._launch_after = None   # a program to start once the window has closed
         if settings is None:   # the real window (not tests): GitHub's latest release + box events
             threading.Thread(target=self._startup_checks, daemon=True).start()
@@ -380,7 +383,9 @@ class Api(EditorMixin, DevMixin):
                 "status": r.status, "runs": r.runs,
                 "elapsed": int(time.time() - r.started) if r.busy() and r.started else 0,
                 "queue": self._q_running, "foot": self._foot(), "task": self._task_now(),
-                "update": self._update, "keys": self._keys()}
+                "update": self._update, "keys": self._keys(),
+                "offer": {k: self._offers[0].get(k) for k in ("sid", "name", "note", "update")}
+                if self._offers else None}
 
     @staticmethod
     def _keys():
@@ -390,17 +395,62 @@ class Api(EditorMixin, DevMixin):
         except Exception:
             return ["F8", "F9"]
 
-    # ----- updates and the old window -----
+    # ----- updates, and what the developer publishes -----
     def _startup_checks(self):
         time.sleep(1.5)
+        pictures.tidy_all()
         if self._s.flag("check_updates", True):
             self.update_check(manual=False)
-        try:   # the box events everyone gets (published from the Dev page), as the 1.9 window does
+        try:   # the box events everyone gets and scripts everyone gets (published from the Dev page)
             data = live_data.fetch()
             self._box.reload(data)
             self._runner.put("box", events=len(data.get("events", {})))
+            self._offers = self._new_scripts(data)
         except Exception:
             pass
+
+    def _seen_scripts(self):
+        """Pushed script id -> the version answered, or "never"."""
+        seen = self._s.get("scripts_seen")
+        return dict(seen) if isinstance(seen, dict) else {}
+
+    def _new_scripts(self, data):
+        """Scripts the developer pushed that this PC hasn't answered yet (3.0: the old window
+        asked this before): each version is asked about once."""
+        seen, out = self._seen_scripts(), []
+        for sid, sc in (data.get("scripts") or {}).items():
+            was = seen.get(sid)
+            if was != "never" and not (isinstance(was, int) and was >= sc["version"]):
+                out.append({**sc, "sid": sid, "update": isinstance(was, int)})
+        return out
+
+    def script_offer(self, sid, answer):
+        """"add", "never", or anything else: not now (asked again on the next start)."""
+        sc = next((o for o in self._offers if o["sid"] == sid), None)
+        self._offers = [o for o in self._offers if o["sid"] != sid]
+        if not sc or answer not in ("add", "never"):
+            return {"ok": True}
+        out = {"ok": True}
+        if answer == "add":
+            import tempfile
+            import script_share
+            try:
+                raw = live_data.fetch_script(sc)
+                with tempfile.TemporaryDirectory(prefix="tacmonkey-script-") as folder:
+                    path = os.path.join(folder, "pushed" + script_share.SHARE_EXT)
+                    with open(path, "wb") as f:
+                        f.write(raw)
+                    name, images, notes = script_share.import_script(path, name=sc["name"])
+            except (live_data.LiveError, script_share.ShareError, OSError) as e:
+                self._runner.log(f"Couldn't add the script {sc['name']}: {e}", "bad")
+                return {"error": f"Couldn't add {sc['name']}: {e}"}
+            self._runner.log(f"Added the script '{name}' ({images} button images)"
+                             + (f" ({'; '.join(notes)})" if notes else ""), "good")
+            out["name"] = name
+        self._s["scripts_seen"] = {**self._seen_scripts(),
+                                   sid: "never" if answer == "never" else sc["version"]}
+        self._s.save()
+        return out
 
     def update_check(self, manual=True):
         """Ask GitHub for a newer release. Returns {"version"...} or {"none": True} / {"error"}."""
@@ -472,37 +522,16 @@ class Api(EditorMixin, DevMixin):
             webbrowser.open(url)
         return True
 
-    def open_classic(self):
-        """Close this window and open the 1.9 window (TACMonkey.exe --classic)."""
-        if self._runner.busy():
-            return False
-        self._launch_after = ("classic", None)
-        self._close_window()
-        return True
-
     def _close_window(self):
         if self._window is not None:
             threading.Timer(0.3, self._window.destroy).start()
 
     def _after_close(self):
-        """After the window closed: start the setup or the old window, if asked for."""
-        import subprocess
-        import sys
+        """After the window closed: start the setup, if an update was asked for."""
         what, arg = self._launch_after or (None, None)
         if what == "setup":
             import updater
             updater.launch(arg)
-        elif what == "classic":
-            try:
-                if getattr(sys, "frozen", False):
-                    subprocess.Popen([sys.executable, "--classic"], cwd=str(app_config.APP_DIR))
-                else:
-                    exe = sys.executable.replace("python.exe", "pythonw.exe")
-                    subprocess.Popen([exe, str(app_config.RES_DIR / "farm_ui.pyw"), "--classic"],
-                                     cwd=str(app_config.RES_DIR))
-            except OSError:   # (blocked by an antivirus, say)
-                app_config.log_error("TACMonkey, starting the old window")
-                raise
 
     def _task_now(self):
         """The queue task running now and how long it has run, for the Today page's clock."""
@@ -1758,7 +1787,7 @@ class Api(EditorMixin, DevMixin):
             item_goal.remove_goal(self._s.get("script"), gid)
         return self.scripts()
 
-    # adding goals (the 1.9 window's Pick from results, Picture..., Copy / move)
+    # adding goals (Pick from results, Picture..., Copy / move)
     def goal_drops(self):
         """The drops on the results screen showing now (read through the mod), for Pick from
         results: [{"name", "owned", "listed"}] or {"error": why}."""
@@ -1865,8 +1894,7 @@ class Api(EditorMixin, DevMixin):
         return self.scripts()
 
     def check_buttons(self):
-        """Score every button picture of the script on the game's screen now, into the log
-        (the 1.9 window's Test buttons on screen)."""
+        """Score every button picture of the script on the game's screen now, into the log"""
         if self._runner.busy() or getattr(self, "_checking", False):
             return False
         script, log = self._s.get("script"), self._runner.log
@@ -1905,23 +1933,6 @@ class Api(EditorMixin, DevMixin):
     def open_folder(self, script=None):
         try:
             os.startfile(script_store.script_dir(script) if script else app_config.BUTTON_DIR)
-            return True
-        except OSError:
-            return False
-
-    def customize(self, script=None):
-        """The old window's editor (2.2 has its own Customize page; this stays for the old window)."""
-        import subprocess
-        import sys
-        try:
-            if getattr(sys, "frozen", False):   # the same TACMonkey.exe, as the old window
-                tk_exe = app_config.APP_DIR / "TACMonkey.exe"
-                subprocess.Popen([str(tk_exe if tk_exe.exists() else sys.executable), "--classic"],
-                                 cwd=str(app_config.APP_DIR))
-                return True
-            exe = sys.executable.replace("python.exe", "pythonw.exe")
-            subprocess.Popen([exe, str(app_config.RES_DIR / "farm_ui.pyw"), "--classic"],
-                             cwd=str(app_config.RES_DIR))
             return True
         except OSError:
             return False
@@ -2031,7 +2042,7 @@ class Api(EditorMixin, DevMixin):
         return self.box_view()
 
     def box_count(self, mode, unit, n):
-        """Trim a unit: only its first n quests / stages (2.2, as the 1.9 window's boxes)."""
+        """Trim a unit: only its first n quests / stages (2.2)."""
         if not self._runner.busy():
             self._box.set_count("box" if mode == "box" else "hard", unit, n)
         return self.box_view()
@@ -2300,15 +2311,16 @@ class Api(EditorMixin, DevMixin):
                 "leaf_per": s.get("leaf_per") or genesis_farm.AP_PCS,
                 "leaf_most": s.get("leaf_most"), "leaf_floor": s.get("leaf_floor"),
                 "leaf_item": s.get("leaf_item") if s.get("leaf_item") in genesis_farm.LEAF_ITEMS else "drops",
-                "classic_window": s.flag("classic_window"), "engine": s.flag("engine", True),
+                "engine": s.flag("engine", True),
+                "keep_auto": s.flag("keep_auto"), "picture_after": battle.minutes(s.get("picture_after")),
                 "keys": self._keys(), "key_names": list(self._key_names()),
                 "version": app_config.VERSION, "mod": app_config.MOD_VERSION,
                 "messages": self._runner.messages()}
 
-    SETTABLE = {"threshold", "on_top", "notify_done", "check_updates", "finish_home", "classic_window", "engine", "share_stats",
+    SETTABLE = {"threshold", "on_top", "notify_done", "check_updates", "finish_home", "engine", "share_stats",
                 "skip_merc", "act_switch", "archive_unlock", "archive_spend", "archive_spend_max",
                 "box_solo", "genesis_solo", "box_play", "box_retreat", "retreat_most", "box_main_only", "shop_buy", "leaf_per", "leaf_most", "leaf_floor",
-                "leaf_item",
+                "leaf_item", "keep_auto", "picture_after",
                 "key_pause", "key_stop"}
 
     @staticmethod
@@ -2338,6 +2350,8 @@ class Api(EditorMixin, DevMixin):
                 value = 1
         elif key == "retreat_most":
             value = box_retreat.most(value)
+        elif key == "picture_after":
+            value = battle.minutes(value)
         elif key == "leaf_item":
             value = value if value in genesis_farm.LEAF_ITEMS else "drops"
         elif key in ("key_pause", "key_stop"):

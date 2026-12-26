@@ -14,7 +14,7 @@ developer's own token (dev.json, never shared); nobody else needs one.
      "scripts": {"rima_event_farm": {"name": "Rima event farm", "version": 2, "note": "...",
                                      "path": "data/live/scripts/rima_event_farm.tacscript",
                                      "sha256": "...", "size": 12345}},
-     "texts": {"box.help": "..."},          # wording changed on the Dev page (see texts.py)
+     "texts": {"box.help": "..."},          # wording of the window before 3.0 (kept for those)
      "order": ["event", "archive", "genesis"]}   # clearing order set on the Dev page
 Portraits are only pictures beside the names (app/portraits/<code>.png); nothing is found by them.
 """
@@ -431,14 +431,6 @@ def remove_script(token, sid, repo=REPOS[0]):
     gone = scripts.pop(sid, None)
     url = publish({**data, "scripts": scripts}, token,
                   f"Scripts: remove {gone['name'] if gone else sid}", sha, repo)
-    return url, load()
-
-
-def publish_texts(token, texts, repo=REPOS[0]):
-    """Replace the changed wording ({key: text}; keys left out go back to the built-in text)."""
-    data, sha = remote(token, repo)
-    url = publish({**data, "texts": dict(texts)}, token,
-                  f"Texts: {len(texts)} changed from the built-in wording", sha, repo)
     return url, load()
 
 

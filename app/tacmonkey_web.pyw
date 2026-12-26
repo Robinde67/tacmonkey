@@ -1,6 +1,6 @@
-"""TACMonkey 2.0 window from source: python tacmonkey_web.pyw (TACMonkey.exe / farm_ui.pyw opens
-it too, see web_main.py). A test copy built from this file sits in its own folder and uses
-another install's data: data-folder.txt next to the exe names that folder.
+"""TACMonkey: this opens its window (python tacmonkey_web.pyw, or a double-click). TACMonkey.exe is
+built from it. A test copy sits in its own folder and uses another install's data:
+data-folder.txt next to the exe names that folder.
 """
 import os
 import sys
@@ -18,10 +18,10 @@ try:
 except ImportError:   # pythonw has no console: say it in a box
     import ctypes
     ctypes.windll.user32.MessageBoxW(
-        None, "The 2.0 window needs pywebview:\n\npip install pywebview", "TACMonkey", 0x10)
+        None, "TACMonkey needs pywebview:\n\npip install pywebview", "TACMonkey", 0x10)
     sys.exit(1)
 
 import web_main  # noqa: E402
 
 if __name__ == "__main__":
-    web_main.main()
+    sys.exit(web_main.start())

@@ -1,7 +1,5 @@
-"""The 2.0 window's page state without any window: settings, Box events / Genesis picks, Daily
-stages, Leaves. Ported from the Tk mixins (farm_ui_box, farm_ui_genesis, farm_ui_daily) so the
-WebView pages (app/web) and api.py work from the same data and files as the Tk window:
-ui_settings.json keeps the same keys, so either window can be opened on the same folder.
+"""The pages' state without any window: settings, Box events / Genesis picks, Daily stages,
+Leaves. The pages (app/web) get it through api.py; it's kept in ui_settings.json.
 """
 import json
 import re
@@ -21,7 +19,7 @@ SETTINGS = app_config.APP_DIR / "ui_settings.json"
 KIND_NAMES = {"event": "Events", "archive": "Archive", "genesis": "Genesis"}
 
 
-# ---------- settings (shared with the Tk window) ----------
+# ---------- settings ----------
 class Settings(dict):
     """ui_settings.json as a dict. save() writes it back, keeping keys it doesn't know."""
 
@@ -290,7 +288,7 @@ class Box:
                                     self.units, self.owners)
 
     def jobs(self):
-        """[(kind, event id, units)] in the clearing order (as farm_ui_box.box_jobs)."""
+        """[(kind, event id, units)] in the clearing order."""
         gpicks, ex = self.picks("hard"), set(self.picks("boxex"))
         off, own = self.off(), self.own()
         jobs = []
@@ -349,7 +347,7 @@ class Box:
                 if not self.gdata:
                     continue
                 rows = []
-                for u in sorted(self.gdata, key=str.lower):   # A to Z, as the 1.9 window
+                for u in sorted(self.gdata, key=str.lower):   # A to Z
                     sts = genesis_farm.unit_stages(self.gdata, u, gpicks,
                                                    self.s.flag("genesis_solo"), self.gowners)
                     left = sum(1 for st in sts
@@ -495,7 +493,7 @@ class Daily:
             r[key] = min(n, self.RUNS_MAX)
         self.s.save()
 
-    CUSTOM_KEYS = ("id", "list", "title", "ap", "per_day", "nth", "banner", "sub")   # as the 1.9 window saves them
+    CUSTOM_KEYS = ("id", "list", "title", "ap", "per_day", "nth", "banner", "sub")
 
     def custom(self):
         return [daily_farm.custom_spec(c) for c in self._d().get("custom") or []

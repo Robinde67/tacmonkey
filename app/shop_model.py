@@ -1,7 +1,7 @@
 """Coin shop scan (1.9.1), without any UI: the game's shop items -> what's left, bought and sold out,
 the saved scan with its ticks, and the numbers the Shops page shows.
 
-A front end (the Tk page in farm_ui_shop.py today, a WebView page later) only calls:
+The page (through api.py) only calls:
     load() / save(store)              the saved scan + ticks (shops.json in the app folder)
     shops_view(store, sort, desc)     the shop list in one of SORTS' orders
     shop_view(store, key, show)       one shop's items, with its totals and the goal it adds up to

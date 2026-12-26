@@ -9,6 +9,7 @@ import collections
 import json
 import re
 
+import battle
 from genesis_farm import Moved
 
 SHARD_RE = re.compile(r"^(.+?)(?:'s|’s)?\s+Soul Shard$")
@@ -34,7 +35,6 @@ def wanted(stage_units, ticked):
 
 
 # ---------- the farm's side ----------
-NEEDS_MOD = (1, 3, 6)      # "drops"
 PAUSE_END = "/top/pause"   # the battle's pause button; it takes presses about 6 s after Go
 MENU = "QuestMenu(Clone)"  # what it opens
 RETREAT_END = "/menu/giveup"
@@ -49,10 +49,7 @@ SETTLE = 0.6               # s a window needs before its button takes a press
 
 def mod_ready(pong):
     """True when the mod that answered this ping can read a battle's drops."""
-    try:
-        return tuple(int(x) for x in (pong or "").split()[1].split(".")) >= NEEDS_MOD
-    except (IndexError, ValueError):
-        return False
+    return battle.mod_ready(pong)
 
 
 def parse_battle(reply):

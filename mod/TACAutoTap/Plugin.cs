@@ -35,6 +35,7 @@
 //                    (UiChore.cs has all five)
 //   drops         -> (1.3.6) what each unit of the battle on screen will drop, as "ok {JSON}", or
 //                    "none ..." when there is no battle (BattleDrops.cs). Read-only.
+//   battle        -> (1.3.6) is a battle on, and is auto on in it (BattleDrops.cs). Read-only.
 //   shot [Q]      -> the frame the game just drew, as "ok <w>x<h> <base64 JPEG>" (quality Q,
 //                    default 70) - read inside the game, so it works while the window is covered.
 // Several programs can be connected at once (up to 8); each command still runs on the game's
@@ -72,7 +73,7 @@ public class Plugin : BasePlugin
     private const int MaxLine = 512;
     private static readonly string[] Commands =
         { "ping", "tap", "probe", "list", "click", "items", "inspect", "scroll", "itemsof", "shopitems",
-          "shot", "clicks", "texts", "rowat", "rows", "showrow", "hold", "slide", "type", "drops" };
+          "shot", "clicks", "texts", "rowat", "rows", "showrow", "hold", "slide", "type", "drops", "battle" };
     private const int MaxClients = 8;
     private static int _clients;
 
@@ -296,6 +297,8 @@ public class TapRunner : MonoBehaviour
             }
             case "drops":
                 return BattleDrops.Read();
+            case "battle":
+                return BattleDrops.State();
             case "itemsof":
                 if (p.Length < 2) return "err usage: itemsof PART-OF-THE-LIST'S-PATH";
                 return UiInspect.ItemsOf(line.Substring(line.IndexOf(' ') + 1).Trim());

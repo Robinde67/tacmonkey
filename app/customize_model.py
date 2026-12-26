@@ -1,6 +1,5 @@
-"""The Customize window's data and changes, with no drawing (1.9). The Tk window (customizer.py)
-shows what view() returns and calls the change methods; a WebView front end can call the same
-methods and draw the same dicts as HTML.
+"""The Customize window's data and changes, with no drawing (1.9). The page (web/editor.js,
+through web_editor.py) draws what view() returns and calls the change methods.
 
 Every change saves at once and can be undone: before it, the files it may touch (the script's
 script.json and taps.json, and the every-script list) are kept as they were, and undo() puts the
