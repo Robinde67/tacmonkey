@@ -25,6 +25,7 @@ import uuid
 
 import app_config
 import box_farm
+import box_retreat
 import chores
 import day_report
 import genesis_farm
@@ -629,7 +630,8 @@ class Api(EditorMixin, DevMixin):
         if k == "box":
             jobs = self._box.jobs()
             return (f"{len(jobs)} events · {self._box.order_text()}"
-                    + (" · played on auto" if self._s.flag("box_play") else "")) if jobs \
+                    + (" · played on auto" if self._s.flag("box_play") else "")
+                    + (" · retreats for ticked units" if self._s.flag("box_retreat") else "")) if jobs \
                 else "nothing ticked"
         if k == "ex":
             n = len(self._s.get("ex_units") or [])
@@ -1481,14 +1483,20 @@ class Api(EditorMixin, DevMixin):
         ex, own, memo = set(self._box.picks("boxex")), self._box.own(), {}
         common = self._common(r)
         used, failed = 0, []
-        play = self._s.flag("box_play")
-        stats.event("setup", events=len(jobs), play=play, engine=self._s.flag("engine", True),
+        play, retreat = self._s.flag("box_play"), self._s.flag("box_retreat")
+        if retreat:
+            import gamewin
+            if not box_retreat.mod_ready(gamewin.mod_status()):
+                r.log(genesis_farm.NO_RETREAT.strip(), "warn")
+                retreat = False
+        stats.event("setup", events=len(jobs), play=play, retreat=retreat, engine=self._s.flag("engine", True),
                     leaves=leaf_settings(self._s))
         # 2.2: box events and Genesis Hard are one pass with the same switches: play on auto,
         # one party for all of them, today's shards recorded for the Shards popup
-        extra = dict(play=play, party=self._box.party_for, on_parties=self._got_parties)
+        extra = dict(play=play, party=self._box.party_for, on_parties=self._got_parties,
+                     retreat_most=self._s.get("retreat_most"))
         known = [p for p in self._s.get("parties") or [] if isinstance(p, str)]
-        if play:
+        if play or retreat:
             r.log("Playing on auto: " + self._box.party_text()
                   + (", except the events and stages with a team of their own"
                      if self._box.teams() else ""), "info")
@@ -1506,6 +1514,7 @@ class Api(EditorMixin, DevMixin):
                 if kind == "box":
                     data = {"format": 1, "events": {eid: live["events"][eid]}}
                     f = box_farm.BoxFarm(data=data, counter=box_farm.DayCounter(),
+                                         retreat=self._box.ticked_in(eid) if retreat else None,
                                          **extra, **common)
                     f.leaves_used, f.mini_used, f.parties_known = used, mini, known
                     f.party_memo = memo
@@ -1516,7 +1525,8 @@ class Api(EditorMixin, DevMixin):
                                    own={eid: own[eid]} if eid in own else None)
                 else:
                     f = genesis_farm.GenesisFarm(mode="hard", counter=box_farm.DayCounter(),
-                                                 record=True, **extra, **common)
+                                                 record=True, retreat=units if retreat else None,
+                                                 **extra, **common)
                     f.leaves_used, f.mini_used, f.parties_known = used, mini, known
                     f.party_memo = memo
                     reason = f.run(units, gcounts, self._s.flag("genesis_solo"))
@@ -2285,7 +2295,8 @@ class Api(EditorMixin, DevMixin):
                 "archive_unlock": s.flag("archive_unlock", True),
                 "parties": [KEEP] + [p for p in s.get("parties") or [] if isinstance(p, str)],
                 "box_solo": s.flag("box_solo"), "genesis_solo": s.flag("genesis_solo"),
-                "box_play": s.flag("box_play"), "shop_buy": s.flag("shop_buy"),
+                "box_play": s.flag("box_play"), "box_retreat": s.flag("box_retreat"),
+                "retreat_most": box_retreat.most(s.get("retreat_most")), "shop_buy": s.flag("shop_buy"),
                 "leaf_per": s.get("leaf_per") or genesis_farm.AP_PCS,
                 "leaf_most": s.get("leaf_most"), "leaf_floor": s.get("leaf_floor"),
                 "leaf_item": s.get("leaf_item") if s.get("leaf_item") in genesis_farm.LEAF_ITEMS else "drops",
@@ -2296,7 +2307,7 @@ class Api(EditorMixin, DevMixin):
 
     SETTABLE = {"threshold", "on_top", "notify_done", "check_updates", "finish_home", "classic_window", "engine", "share_stats",
                 "skip_merc", "act_switch", "archive_unlock", "archive_spend", "archive_spend_max",
-                "box_solo", "genesis_solo", "box_play", "box_main_only", "shop_buy", "leaf_per", "leaf_most", "leaf_floor",
+                "box_solo", "genesis_solo", "box_play", "box_retreat", "retreat_most", "box_main_only", "shop_buy", "leaf_per", "leaf_most", "leaf_floor",
                 "leaf_item",
                 "key_pause", "key_stop"}
 
@@ -2325,6 +2336,8 @@ class Api(EditorMixin, DevMixin):
                 value = max(0, min(box_farm.SPEND_MAX, int(value)))
             except (TypeError, ValueError):
                 value = 1
+        elif key == "retreat_most":
+            value = box_retreat.most(value)
         elif key == "leaf_item":
             value = value if value in genesis_farm.LEAF_ITEMS else "drops"
         elif key in ("key_pause", "key_stop"):

@@ -362,6 +362,50 @@ def t_box_play_switch():
     a.set("box_play", False)
 
 
+def t_box_retreat_switch():
+    """3.0: the switch and its limit are saved, the page names the units a stage waits for, and
+    the run hands both farms the ticked units - or none, with a mod that can't read drops."""
+    import box_farm
+    import gamewin
+    import live_data
+    a = fresh()
+    v = a.box_view()
+    assert v["retreat"] is False and v["retreat_most"] == 30
+    assert a.set("box_retreat", True)["box_retreat"] is True
+    assert a.set("retreat_most", "12")["retreat_most"] == 12
+    assert a.set("retreat_most", "")["retreat_most"] == 30
+    a.set("retreat_most", "7")
+    events = a._box.live["events"]
+    eid, q = next((e, q) for e, ev in events.items() for q in ev["quests"]
+                  if len(live_data.quest_units(q)) > 1 and not live_data.is_ex(q))
+    unit = live_data.quest_units(q)[0]
+    a._s["box_units"], a._s["genesis_units"] = [unit], []
+    g = next(g for g in a.box_view()["groups"] if g.get("eid") == eid)
+    st = next(s for s in g["stages"] if s["key"] == box_farm.quest_key(eid, q))
+    assert st["wanted"] == [unit], st
+    made, real, pong = [], box_farm.BoxFarm, gamewin.mod_status
+
+    class Fake:
+        leaves_used, mini_used, mapper = 0, 0, type("M", (), {})()
+
+        def __init__(self, **kw):
+            made.append(kw)
+
+        def run(self, *args, **kw):
+            return "Finished."
+    box_farm.BoxFarm = Fake
+    try:
+        for version, want in (("1.3.6", {unit}), ("1.3.5", None)):
+            made.clear()
+            gamewin.mod_status = lambda: f"pong {version} 1x1"
+            assert a._box_work(a._runner) == "Finished."
+            assert made and all(k["retreat"] == want and k["retreat_most"] == 7 for k in made), made
+    finally:
+        box_farm.BoxFarm, gamewin.mod_status = real, pong
+    a.set("box_retreat", False)
+    a.set("retreat_most", "")
+
+
 def t_queue_held_out():
     api.QUEUE = False
     try:

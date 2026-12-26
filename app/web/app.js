@@ -439,12 +439,17 @@ R.box = d => {
     haul() + `<div style="display:flex;gap:8px;align-items:center;flex:none"><input class="inp" id="search" placeholder="Search units or events" value="${esc(S.search)}" style="flex:1">` +
     `<button class="btn" data-act="bshards" title="The shards today's box farm got, by event and Genesis chapter">Shards today${d.shards_today ? " · " + d.shards_today : ""}</button>` +
     `<select class="inp" data-in="order" aria-label="Clear order" ${busy() ? "disabled" : ""}>${d.orders.map(o => `<option value="${o.key}" ${(o.key === "" && !d.mine) || (d.mine && o.key === d.order.join(",")) ? "selected" : ""}>${esc(o.text)}</option>`).join("")}</select>` +
-    `</div><div style="display:flex;gap:22px;align-items:center;flex:none;padding:0 2px">${d.multi ? tg("set", d.main_only, "Main event only", 'data-k="box_main_only" title="A unit that is a main unit of an event is farmed only there, not in the other events it drops in"') : ""}` +
-    `${tg("solo", d.solo, "Solo stages only: all events", `data-k="*" ${busy() ? "disabled" : ""}`)}${d.play ? `<span class="sp"></span><span class="pty">Party on auto ${partySel(d, d.party)}</span>` : '<span class="sp"></span>'}<span class="pty">Pictures <span class="seg">${[["big", "Big"], ["small", "Small"], ["off", "Off"]].map(([v, l]) => `<button data-act="upics" data-k="${v}" aria-pressed="${(d.pics || "big") === v}">${l}</button>`).join("")}</span></span></div>` +
+    `</div><div style="display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center;flex:none;padding:0 2px">${d.multi ? tg("set", d.main_only, "Main event only", 'data-k="box_main_only" title="A unit that is a main unit of an event is farmed only there, not in the other events it drops in"') : ""}` +
+    `${tg("solo", d.solo, "Solo stages only: all events", `data-k="*" ${busy() ? "disabled" : ""}`)}${d.play || d.retreat ? `<span class="sp"></span><span class="pty">Party on auto ${partySel(d, d.party)}</span>` : '<span class="sp"></span>'}<span class="pty">Pictures <span class="seg">${[["big", "Big"], ["small", "Small"], ["off", "Off"]].map(([v, l]) => `<button data-act="upics" data-k="${v}" aria-pressed="${(d.pics || "big") === v}">${l}</button>`).join("")}</span></span></div>` +
     `<div class="units p-${d.pics || "big"}">${tiles || '<div class="empty">No unit matches.</div>'}</div>` +
-    `<div class="ctl">${tg("set", d.play, "Play stages on auto (no skip tickets)", 'data-k="box_play" title="Each box event and Genesis stage is played on auto, as many times as attempts are left today. A lost battle stops the farm. EX stages are always skip-ticketed."')}${tg("set", d.archive_unlock, "Free archive unlocks for main units", 'data-k="archive_unlock"')}<span>Leaves: as set in Settings</span><span class="sp"></span>` +
+    `<div class="ctl">${tg("set", d.play, "Play stages on auto (no skip tickets)", 'data-k="box_play" title="Each box event and Genesis stage is played on auto, as many times as attempts are left today. A lost battle stops the farm. EX stages are always skip-ticketed."')}${retreatSw(d)}${tg("set", d.archive_unlock, "Free archive unlocks for main units", 'data-k="archive_unlock"')}<span>Leaves: as set in Settings</span><span class="sp"></span>` +
     `${qBtn('<button class="btn" data-act="qadd" data-k="box">Add to queue</button>')}${goBtn("run", "Start box farm", 'data-k="box"')}</div></section>`) + `${msgs(d.messages)}</main>` + (S.bsh ? shardsPop() : "");
 };
+
+/* 3.0: retreat farming - on stages other units drop on too, the battle is left when no ticked unit's
+   shard is in it, and started again */
+const retreatSw = d => `<span class="pty rtr">` + tg("set", d.retreat, "Retreat until a ticked unit drops", `data-k="box_retreat" ${busy() ? "disabled" : ""} title="On stages that also drop units you haven't ticked: each battle is started, its drops are read, and it's left at once if none of your units is in it. A retreat costs 10% of the AP and no attempt. The stages are played on auto, not skipped."`) +
+  (d.retreat ? `<span class="pty">at most <input class="inp amt" data-in="retreat_most" inputmode="numeric" value="${d.retreat_most}" aria-label="Retreats a run, at most" title="After this many retreats the battle is played out, whatever drops" ${busy() ? "disabled" : ""}> a run</span>` : "") + "</span>";
 
 /* 2.7: an event opened from the clear order list - its stages, ticked one by one, and who plays them.
    Genesis and Ex Genesis open to their own tiles. */
@@ -455,7 +460,7 @@ function eventCol(d, only, tiles) {
   const g = d.groups.find(g => evKey(g) === only), lock = busy() ? "disabled" : "";
   const start = goBtn("run", "Start box farm", 'data-k="box"');
   const back = `<div class="acts"><button class="btn sm" data-act="bback">← All units</button></div>`;
-  const bar = `${tg("set", d.play, "Play stages on auto (no skip tickets)", 'data-k="box_play"')}<span class="sp"></span>`;
+  const bar = `${tg("set", d.play, "Play stages on auto (no skip tickets)", 'data-k="box_play"')}${retreatSw(d)}<span class="sp"></span>`;
   if (!g || g.kind === "genesis") {
     const name = g ? "Genesis Hard" : "Ex Genesis";
     return `<section class="col"><div class="hero"><div class="lbl"><span class="badge">GENESIS</span></div>${back}<h1>${name}</h1></div>` +
@@ -468,7 +473,7 @@ function eventCol(d, only, tiles) {
   const names = g.stages.map(s => short(s.title) + "|" + s.tab), same = new Set(names).size < names.length;
   const ap = g.stages.some(s => s.ap != null);
   const rows = g.stages.map(s => `<tr class="${s.left ? "" : "sold"}"><td><button class="ck" role="checkbox" aria-checked="${s.on}" data-act="bstage" data-k="${esc(s.key)}" aria-label="Farm ${esc(s.title)}" ${lock}></button></td>` +
-    `<td class="n l" title="${esc(s.title)}">${esc(same ? s.title : short(s.title))}${s.tab && !(same ? s.title : short(s.title)).includes(s.tab) ? ` <small>${esc(s.tab)}</small>` : ""}</td><td class="l n">${esc(s.units.join(", "))}</td>${ap ? `<td>${s.ap ?? "–"}</td>` : ""}<td>${s.left ? s.left + "/" + s.max : "Done"}</td>` +
+    `<td class="n l" title="${esc(s.title)}">${esc(same ? s.title : short(s.title))}${s.tab && !(same ? s.title : short(s.title)).includes(s.tab) ? ` <small>${esc(s.tab)}</small>` : ""}</td><td class="l n">${(d.retreat ? [...s.units].sort((a, b) => s.wanted.includes(b) - s.wanted.includes(a)) : s.units).map(u => d.retreat && s.wanted.includes(u) ? `<b class="wnt">${esc(u)}</b>` : esc(u)).join(", ")}</td>${ap ? `<td>${s.ap ?? "–"}</td>` : ""}<td>${s.left ? s.left + "/" + s.max : "Done"}</td>` +
     `<td class="l">${s.ex ? "skip tickets" : teamSel(d, s.key, s.party, g.party ? "Same: " + g.party : "Same as event")}</td></tr>`).join("");
   const all = g.stages.length && g.stages.every(s => s.on);
   return `<section class="col"><div class="hero"><div class="lbl"><span class="badge">${esc(g.group)}</span>${g.off ? "left out of the run" : g.own ? "farms the stages you picked" : "farms what the ticked units need"}</div>${back}<h1 title="${esc(g.name)}">${esc(g.name)}</h1>` +
@@ -822,6 +827,7 @@ document.addEventListener("change", async e => {
   if (k === "runs") { const v = parseInt(el.value) || 0; S.data.scripts.runs = await call("set_runs", v); return draw(); }
   if (k === "goal") { const g = S.data.scripts.goals.find(g => String(g.id) === el.dataset.k); if (g) { S.data.scripts = await call("goal_count", g.id, parseInt(el.value) || 0); draw(); } return; }
   if (k === "key_pause" || k === "key_stop") { S.data.settings = await call("set", k, el.value); S.poll.keys = S.data.settings.keys; return draw(); }
+  if (k === "retreat_most") { await call("set", k, el.value.trim()); S.data.box = await call("box_view"); return draw(); }
   if (["leaf_per", "leaf_most", "leaf_floor", "threshold"].includes(k)) { S.data[S.page] = await call("set", k, el.value.trim()); return draw(); }
 });
 document.addEventListener("input", e => {

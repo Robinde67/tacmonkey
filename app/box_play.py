@@ -10,8 +10,7 @@ A lost battle: the game asks whether to continue for Gems. Nothing on that scree
 (its buttons haven't been read yet, and one of them spends Gems): the farm logs what it sees,
 says so in red and stops, so the party can be changed. You give up the battle in the game.
 """
-import re
-
+import box_retreat
 import daily_farm
 import event_scan
 import genesis_farm
@@ -31,7 +30,7 @@ LOST_NAMES = ("Continue", "Retire", "GiveUp", "Giveup", "GameOver", "Gameover", 
 # inside the battle screen (BattleUI/BattleResult/.../MissionDetail_large) and is left with its
 # "Next" button, not the Daily stages' CloseMissionDetail
 MISSIONS_NEXT = ("MissionDetail", "/Button")
-SHARD_RE = re.compile(r"^(.+?)(?:'s|’s)?\s+Soul Shard$")
+SHARD_RE = box_retreat.SHARD_RE
 DROP_TRIES = 12      # looks for the results screen's drop list, DROP_GAP s apart
 DROP_GAP = 0.5
 
@@ -71,7 +70,7 @@ def shards_of(drops):
     return out
 
 
-class BoxPlayer(daily_farm.DailyFarm):
+class BoxPlayer(box_retreat.RetreatMixin, daily_farm.DailyFarm):
     NOTICE_LOST = False    # state() below does
     """DailyFarm.play for the box farm: the game is reached through `farm` (its send / list /
     tap / sleep), so the mod is asked by one client and the tests fake one farm."""
@@ -84,6 +83,7 @@ class BoxPlayer(daily_farm.DailyFarm):
         self.stage_name = ""
         self.back_here = lambda: False   # the event's list / map the stage was opened from
         self.got, self.counted_at = {}, None
+        self.init_retreats()
 
     # ---------- the game, through the box farm ----------
     def send(self, cmd, timeout=8.0):
@@ -108,7 +108,8 @@ class BoxPlayer(daily_farm.DailyFarm):
     def state(self):
         st, els = super().state()
         if st in ("battle", "other"):
-            seen = lost_screen(els)
+            # the battle's own menu has a Retreat button too: that's not a lost battle
+            seen = lost_screen([e for e in els if box_retreat.MENU not in e["path"]])
             if seen:
                 self.lost(seen, els)
             nxt = missions_next(els)
@@ -157,6 +158,7 @@ class BoxPlayer(daily_farm.DailyFarm):
         if self.counted_at == self.done_runs:
             return
         self.counted_at = self.done_runs
+        self.seen.pop(self.stage_name, None)   # the next run gets its retreats afresh
         got = self.read_shards()
         if got is None:
             self.say(f"  {self.stage_name}: its results screen's drops couldn't be read - "
@@ -193,7 +195,8 @@ class BoxPlayer(daily_farm.DailyFarm):
         self.got, self.counted_at, self.done_runs = {}, None, 0
         self.lag, self.leaves_used, self.leaves_left = f.lag, f.leaves_used, f.leaves_left
         self.mini_used = f.mini_used
-        self.log(f"  {name}: playing {runs}x on auto")
+        self.log(f"  {name}: playing {runs}x on auto"
+                 + (f", leaving each battle without {' or '.join(sorted(self.want))}" if self.want else ""))
         # 2.7: a stage can have its own party. The choice is one setting in the game, so a stage
         # after it that keeps "the party the game has" gets the one from before the first switch
         memo = f.party_memo

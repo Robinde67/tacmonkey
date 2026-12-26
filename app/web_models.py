@@ -8,6 +8,7 @@ import re
 
 import app_config
 import box_farm
+import box_retreat
 import daily_farm
 import daily_log
 import daily_model
@@ -269,6 +270,10 @@ class Box:
         """Main event only leaves this ticked unit out of this event."""
         return self.main_only() and box_farm.off_main(self.live, eid, unit, self.mains)
 
+    def ticked_in(self, eid):
+        """The ticked units this event is farmed for (3.0: the ones a retreat waits for)."""
+        return {u for u in self.picks("box") if not self.skipped(eid, u)}
+
     def order(self):
         return live_data.clear_order(self.live, self.s.get("box_order") or None)
 
@@ -397,6 +402,10 @@ class Box:
                                        "ap": q.get("ap"), "left": c.left(key, most), "max": most,
                                        "ex": live_data.is_ex(q), "on": key in plan,
                                        "units": live_data.quest_units(q),
+                                       # the ticked units a retreat waits for ([]: no retreats here)
+                                       "wanted": sorted(box_retreat.wanted(
+                                           [] if live_data.is_ex(q) else live_data.quest_units(q),
+                                           self.ticked_in(eid))),
                                        "party": teams.get(key, "")})
                     todo = sum(1 for s in stages if s["on"] and s["left"] > 0)
                     total_left += 0 if eid in off else todo
@@ -414,6 +423,8 @@ class Box:
                              for u in self.mains),
                 "leaves": self.s.flag("vcr_leaves", True),
                 "play": self.s.flag("box_play"),
+                "retreat": self.s.flag("box_retreat"),
+                "retreat_most": box_retreat.most(self.s.get("retreat_most")),
                 "party": self.party(),
                 "parties": ["Keep current"] + [n for n in self.s.get("parties") or []
                                                if isinstance(n, str)],
