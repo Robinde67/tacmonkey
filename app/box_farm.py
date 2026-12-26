@@ -385,8 +385,9 @@ class BoxFarm(genesis_farm.GenesisFarm):
         else:
             raise RuntimeError(f"{name}: team screen didn't open")
         self.sleep(1.0)
-        if self.autoplay and not live_data.is_ex(q):   # EX stages: skip tickets only
-            self.play_stage(key, name, most, self.nav.on_quest_list)
+        want = self.wants(live_data.quest_units(q), live_data.is_ex(q))
+        if (self.autoplay or want) and not live_data.is_ex(q):   # EX stages: skip tickets only
+            self.play_stage(key, name, most, self.nav.on_quest_list, want=want)
             return
         got, skipped = self.skip_stage(name)
         self.counter.note(key, most, most)
@@ -444,11 +445,12 @@ class BoxFarm(genesis_farm.GenesisFarm):
             ms.close_popups()
             raise RuntimeError(f"{name}: team screen didn't open")
         self.sleep(genesis_farm.SETTLE)
-        if self.autoplay and not live_data.is_ex(q):   # EX stages: skip tickets only
+        want = self.wants(live_data.quest_units(q), live_data.is_ex(q))
+        if (self.autoplay or want) and not live_data.is_ex(q):   # EX stages: skip tickets only
             # End Quest comes back to the map with the stage's popup still open over it (seen
             # 2026-12-12): back only once that's closed too
             self.play_stage(key, name, most, lambda: ms.on_map() and not ms.popup_up(),
-                            ms.close_popups)
+                            ms.close_popups, want=want)
             return
         got, skipped = self.skip_stage(name)
         self.counter.note(key, most, most)
@@ -481,6 +483,7 @@ class BoxFarm(genesis_farm.GenesisFarm):
         if out:   # 2.7: a friend saw "every stage skipped" with it on - say what it left out
             self.log(f"  Solo stages only leaves out {len(out)} stage{'s' * (len(out) != 1)} that "
                      f"also drop{'s' * (len(out) == 1)} units you haven't ticked: {names(out)}")
+        self.check_retreat()
         off = {}   # events that can't be opened this run (ended / locked): their quests skipped
         try:
             for eid, q in todo:
@@ -497,7 +500,7 @@ class BoxFarm(genesis_farm.GenesisFarm):
                 self.mapper.no_unlock_note = why
                 while True:
                     try:
-                        self.stage_from = time.time()
+                        self.stage_from, self.playing = time.time(), False
                         if self.mind_reset():
                             self.here = None
                         self.farm_quest(eid, q)

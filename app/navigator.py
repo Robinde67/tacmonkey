@@ -284,6 +284,16 @@ class Navigator:
             self.moved_on(here)
         raise RuntimeError(f"couldn't get to {target}")
 
+    def keep_auto(self):
+        """The farm's "Keep auto on in battles" (3.0), if it has it."""
+        keep = getattr(self.f, "keep_auto", None)
+        if keep:
+            keep()
+
+    def battle_over(self):
+        self.keep_auto()
+        return not battle_on(self.f.elements())
+
     def unknown_popup(self, els):
         """The farm's unknown-popup check (popup_watch), if it has one. True if it did something."""
         check = getattr(self.f, "unknown_popup", None)
@@ -303,7 +313,7 @@ class Navigator:
                 return True
         if battle_on(els):
             self.log("  A battle is on - waiting for it to end")
-            if self.f.wait_for(lambda: not battle_on(self.f.elements()), BATTLE_WAIT):
+            if self.f.wait_for(self.battle_over, BATTLE_WAIT):
                 return True
             raise RuntimeError("a battle has been on for 15 minutes - is auto on?")
         if not on:   # nothing to press: still loading
@@ -494,6 +504,7 @@ class Navigator:
             if not seen.get("battle"):
                 self.log("  A battle is on - waiting for it to end")
                 seen["battle"] = True
+            self.keep_auto()
             t = now()
             if "battle_since" not in seen or t - seen["battle_seen"] > 10 * lag():   # a new one
                 seen["battle_since"] = t

@@ -32,8 +32,8 @@ def _numpy():
 
 cv2 = _Lazy(_cv2)
 np = _Lazy(_numpy)
-VERSION = "2.9.0"     # TACMonkey release (the setup and the window show it)
-MOD_VERSION = "1.3.5"  # TAC Auto Tap version shipped with this release (release/build.py checks it)
+VERSION = "3.0.0"     # TACMonkey release (the setup and the window show it)
+MOD_VERSION = "1.3.6"  # TAC Auto Tap version shipped with this release (release/build.py checks it)
 WINDOW_TITLE = "The Alchemist Code"
 # 2.9: where the farm stats go (stats.py). A publishable key, made to sit in an app: it can add rows
 # and nothing else (docs/stats-supabase.sql).
@@ -90,6 +90,16 @@ STUCK_REPEAT_FOR = {"09": 10}
 RESULTS_REPEAT = 10
 STUCK_DIR = APP_DIR / "stuck"
 ERROR_LOG = APP_DIR / "errors.log"   # full details of unexpected errors (newest last)
+
+
+def log_note(text):
+    """One line in errors.log for a problem without an exception."""
+    import time
+    try:
+        with ERROR_LOG.open("a", encoding="utf-8") as f:
+            f.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} {text} (TACMonkey {VERSION}) ---\n\n")
+    except OSError:
+        pass
 
 
 def log_error(where):

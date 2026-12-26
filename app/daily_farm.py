@@ -776,6 +776,10 @@ class DailyFarm(VcrFarm):
                 self.sleep(0.5)      # the team screen after a battle: lost, once it stays
                 continue
             if state == "battle":
+                if went and self.left_battle(name, done, runs):   # 3.0, the box farm: retreated
+                    fought, went, last = False, False, None
+                    continue
+                self.keep_auto()
                 fought = fought or went and stuck_for >= self.FOUGHT
                 if stuck_for > BATTLE_MAX:
                     raise RuntimeError("the battle has been going for 30 minutes - is auto on?")
@@ -790,7 +794,8 @@ class DailyFarm(VcrFarm):
                     continue
                 self.new_run(name)
                 self.set_party(party)
-                self.status(f"{name}: run {done + 1} of {runs}")
+                self.status(self.run_text(name, done, runs))
+                self.before_go()
                 self.press_end(self.state()[1], GO_END, "Go")
                 went = True
                 self.wait_for(lambda: self.state()[0] != "team", 10)
@@ -840,6 +845,17 @@ class DailyFarm(VcrFarm):
                     nudged = True
                     self.nudge()
                 self.sleep(1.0)
+
+    # 3.0: box_retreat.RetreatMixin (the box farm) reads a battle's drops and may leave it
+    def before_go(self):
+        """Right before Go."""
+
+    def left_battle(self, name, done, runs):
+        """A battle after our Go is on: True if it was left and the team screen is back."""
+        return False
+
+    def run_text(self, name, done, runs):
+        return f"{name}: run {done + 1} of {runs}"
 
     def on_result(self, els):
         """A new results screen came up (a run done): the box farm reads its drops here."""

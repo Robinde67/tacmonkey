@@ -30,7 +30,12 @@ def message_ok(els):
 def message_text(btn, send=None):
     """What the message box of this button says ("" when the mod can't read it)."""
     root = next((p for p in btn["path"].split("/") if any(b in p for b in BOXES)), None)
-    r = (send or gamewin.mod_send)(f"texts {root}") if root else None
+    return root_text(root, send) if root else ""
+
+
+def root_text(root, send=None):
+    """Everything a window says ("" when the mod can't read it)."""
+    r = (send or gamewin.mod_send)(f"texts {root}")
     try:
         text = json.loads(r[3:]) if r and r.startswith("ok ") else ""
     except ValueError:

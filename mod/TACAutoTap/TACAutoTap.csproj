@@ -32,5 +32,8 @@
     <Reference Include="$(Game)\BepInEx\interop\UnityEngine.InputLegacyModule.dll" Private="false" />
     <Reference Include="$(Game)\BepInEx\interop\UnityEngine.ImageConversionModule.dll" Private="false" />
     <Reference Include="$(Game)\BepInEx\interop\Unity.TextMeshPro.dll" Private="false" />
+    <!-- the game's own classes: BattleDrops.cs only -->
+    <Reference Include="$(Game)\BepInEx\interop\Assembly-CSharp.dll" Private="false" />
+    <Reference Include="$(Game)\BepInEx\interop\Assembly-CSharp-firstpass.dll" Private="false" />
   </ItemGroup>
 </Project>

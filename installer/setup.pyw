@@ -89,6 +89,21 @@ def fixed_drives():
     return out
 
 
+def has_webview2():
+    """Microsoft Edge WebView2 Runtime, which TACMonkey's window needs (as web_main.py checks)."""
+    import winreg
+    key = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+    for root, base in ((winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\"),
+                       (winreg.HKEY_LOCAL_MACHINE, "SOFTWARE\\"), (winreg.HKEY_CURRENT_USER, "Software\\")):
+        try:
+            with winreg.OpenKey(root, base + key) as k:
+                if str(winreg.QueryValueEx(k, "pv")[0]) not in ("", "0.0.0.0"):
+                    return True
+        except OSError:
+            continue
+    return False
+
+
 def find_game():
     """The game folder if it's in one of the usual places, else None."""
     tails = [Path("Games", "TagatameLauncher", "TagatameRebuild"),
@@ -542,6 +557,10 @@ class Setup:
                          "while it prepares (a console window may show progress).\n\n")
             if app:
                 text += "Open TACMonkey from the Start menu" + (" or your desktop." if desktop else ".")
+                if not has_webview2():
+                    text += ("\n\nThis PC seems to have no Microsoft Edge WebView2, which TACMonkey's "
+                             "window needs. If it doesn't open, it shows you where to get it (free, "
+                             "from Microsoft).")
             self.say("All done.")
             self.q.put(("done", True, text))
         except PermissionError as e:

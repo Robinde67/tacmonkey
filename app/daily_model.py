@@ -1,7 +1,7 @@
 """Daily stages (1.9.1), without any UI: the saved banner scan behind "+ Add stages", what the picker
 shows, and how a banner with several stages groups on the Daily list.
 
-A front end (the Tk page in farm_ui_daily.py today, a WebView page later) only calls:
+The page (through api.py) only calls:
     load() / save(store)                  the saved scan (daily_scan.json in the app folder)
     put_banner(store, banner)             a banner just read by DailyFarm.scan_banners
     picker_view(store, have_keys, show_added)    the picker's left side

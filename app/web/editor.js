@@ -11,11 +11,11 @@ function ask(o) {
     w.className = "ask";
     w.innerHTML = `<form role="dialog" aria-modal="true" aria-label="${esc(o.title)}"><h2>${esc(o.title)}</h2>${o.text ? `<p>${esc(o.text)}</p>` : ""}` +
       (o.input != null ? `<input class="inp wide" id="askin" value="${esc(o.input)}" placeholder="${esc(o.hint || "")}" ${o.secret ? 'type="password"' : ""} autocomplete="off">` : "") +
-      `<div class="r"><button type="button" class="btn" data-no>${esc(o.no || "Cancel")}</button><button type="submit" class="btn ${o.danger ? "red" : "go"}">${esc(o.ok || "OK")}</button></div></form>`;
+      `<div class="r">${o.alt ? `<button type="button" class="btn" data-alt>${esc(o.alt)}</button><span class="sp"></span>` : ""}<button type="button" class="btn" data-no>${esc(o.no || "Cancel")}</button><button type="submit" class="btn ${o.danger ? "red" : "go"}">${esc(o.ok || "OK")}</button></div></form>`;
     const end = v => { w.remove(); document.removeEventListener("keydown", key, true); done(v); };
     const key = e => { if (e.key === "Escape") { e.stopPropagation(); end(null); } };
     w.querySelector("form").onsubmit = e => { e.preventDefault(); end(o.input != null ? w.querySelector("#askin").value : true); };
-    w.querySelector("[data-no]").onclick = () => end(null);
+    w.querySelector("[data-no]").onclick = () => end(null); if (o.alt) w.querySelector("[data-alt]").onclick = () => end("alt");
     let down = null;   // 2.8: a drag that starts in the box (selecting its text) and ends outside doesn't close it
     w.onpointerdown = e => { down = e.target; };
     w.onclick = e => { if (e.target === w && down === w) end(null); };
@@ -312,7 +312,6 @@ R.dev = d => {
     `<div class="sec"><h3>Push a script</h3><select class="inp wide" data-in="devpush" aria-label="Script">${d.scripts.map(n => `<option ${n === pushSel ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>` +
     `<input class="inp wide" id="devnote" placeholder="What's new (players see it)"><div class="r"><span style="font-size:12.5px;color:var(--mut)">${d.pushed.length ? d.pushed.length + " pushed" : "none pushed"}</span><span class="sp"></span>` +
     `<button class="btn sm" data-act="devunpush" ${d.pushed.length && !B ? "" : "disabled"}>Remove…</button><button class="btn sm" data-act="devpush" ${B ? "disabled" : ""}>Push</button></div></div>` +
-    `<div class="sec"><h3>Texts</h3><div class="r"><span style="font-size:12.5px;color:var(--mut)">${d.texts} changed</span><span class="sp"></span><button class="btn sm" data-act="classic">Edit in the old window</button></div><p>The wording of the old window, for everyone.</p></div>` +
     `<div class="sec"><h3>Live data</h3><div class="r"><span style="font-size:12.5px;color:var(--mut)">${d.live} box event${d.live === 1 ? "" : "s"}${d.updated ? " · updated " + esc(d.updated) : ""}</span><span class="sp"></span><button class="btn sm" data-act="boxrefresh">Refresh</button></div></div>` +
     `<div class="sec"><h3>GitHub token</h3><div class="r">${d.token ? '<span style="font-size:13px;font-weight:700;color:var(--grn)">Saved on this PC</span>' : '<span style="font-size:13px;font-weight:700;color:var(--yel)">Not saved yet</span>'}<span class="sp"></span><button class="btn sm" data-act="devtoken">${d.token ? "Change…" : "Paste…"}</button></div>` +
     `<p>Fine-grained token with Contents: read and write on the tacmonkey repository only. Kept in dev.json on this PC.</p></div>` +

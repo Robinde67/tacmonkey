@@ -33,7 +33,7 @@ Save the button images:
   Images starting with x_ are only used to detect the finished-act case, never tapped on their own.
 
 Control window (start/pause/stop, run limit, live status and log):
-    double-click farm_ui.pyw, or: python farm_ui.pyw
+    double-click tacmonkey_web.pyw, or: python tacmonkey_web.pyw
 
 Check what it sees right now (no clicking):
     python farm.py test
@@ -69,8 +69,10 @@ import threading
 import time
 
 import app_config
+import battle
 import gamewin
 import notify
+import pictures
 import popup_watch
 import stats
 import unattended
@@ -250,6 +252,16 @@ def steady(fn):
 
 capture, game_frame, find_button = steady(capture), steady(game_frame), steady(find_button)
 
+
+def mod_list():
+    """The mod's list of what's on screen ([] when it can't be read)."""
+    try:
+        els = json.loads(gamewin.mod_send("list", timeout=5.0) or "[]")
+        return [e for e in els if isinstance(e, dict) and "path" in e]
+    except (ValueError, TypeError):
+        return []
+
+
 class Stuck:
     """2.8.1: nothing of the script's on screen for a while: what the game is doing instead - said
     when it changes, with its picture in the stuck folder. After the daily reset the game itself
@@ -261,7 +273,8 @@ class Stuck:
         self.clear()
 
     def clear(self):
-        self.at = self.said = 0.0
+        self.at = self.said = self.began = 0.0
+        self.pictured = None      # what the last picture showed
         self.last, self.since, self.empty = None, None, 0
 
     def what(self):
@@ -279,11 +292,13 @@ class Stuck:
         roots = dict.fromkeys(str(e.get("path")).split("/")[0].replace("(Clone)", "") for e in els)
         return "the game shows " + ", ".join(list(roots)[:4]), False
 
-    def look(self):
+    def look(self, since=0.0):
+        """since: a battle that has gone on for too long started then."""
         now = time.time()
         if now - self.at < self.EVERY:
             return
         self.at = now
+        self.began = since or self.began or now
         what, empty = self.what()
         self.empty = self.empty + 1 if empty else 0
         if self.empty > 1:           # nothing there to press by mistake: a tap skips a film
@@ -291,25 +306,22 @@ class Stuck:
         if what != self.last:
             self.last, self.since, self.said = what, now, now
             stats.event("stuck", what=what)
-            self.say(f"Still nothing recognised: {what}{self.picture()}")
+            self.say(f"Still nothing recognised: {what}")
         elif now - self.said >= self.AGAIN:
             self.said = now
             self.say(f"Still nothing recognised for {round((now - self.since) / 60)} min: {what}")
+        # 3.0: a picture once it has lasted (Settings: "Save an error picture after"), one for each
+        # thing the game shows meanwhile
+        if now - self.began >= battle.picture_after() - STALL_WARNING and what != self.pictured:
+            self.pictured = what
+            self.picture()
 
     def picture(self):
-        if self.pictures >= self.PICTURES:
-            return ""
-        shot = popup_watch.mod_shot()
-        if not shot:
-            return ""
-        self.pictures += 1
-        f = STUCK_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}_nothing_recognised.jpg"
-        try:
-            STUCK_DIR.mkdir(exist_ok=True)
-            f.write_bytes(shot)
-        except OSError:
-            return ""
-        return f" (picture: {f.name} in the stuck folder)"
+        shot = popup_watch.mod_shot() if self.pictures < self.PICTURES else None
+        f = pictures.save(STUCK_DIR, "nothing_recognised", shot) if shot else None
+        if f:
+            self.pictures += 1
+            self.say(f"Saved a picture of it: {f.name} in the stuck folder")
 
 
 HELD_UP = 300   # s one pass of the loop may take (an AP refill, a way back) before it's said
@@ -358,7 +370,7 @@ def run(max_runs=None, log=print, stop=None, pause=None, on_status=None, act_swi
     connection): brings it to the script's quest again and returns True, or False if it can't.
     on_goal: called (no arguments) after the item goal's owned count is read and saved.
 
-    The window (farm_ui.pyw) passes threading.Events for stop/pause/skip_merc, its own log
+    The window (api.py) passes threading.Events for stop/pause/skip_merc, its own log
     function and on_status(state, runs, last_click). F8 (pause/resume) and F9 (stop) work either
     way. While skip_merc is set, the Hire slot is never tapped (straight to Go!).
     """
@@ -418,6 +430,8 @@ def run(max_runs=None, log=print, stop=None, pause=None, on_status=None, act_swi
         log("TAC Auto Tap mod not running - using touch taps.")
     popup_checked = 0.0   # when the stuck-popup check last ran (popup_watch)
     stuck, passed = Stuck(say), time.time()
+    fight = battle.Battle(gamewin.mod_send, mod_list, lambda e: gamewin.mod_send(
+        f"tap {e['x']:.4f} {e['y']:.4f}"), say, status)
     title_checked, backs = 0.0, 0   # 2.8: the title screen, and how often the way back was taken
     counting = RunCounter(script, bool(status), templates, gamewin.mod_send, say)
     log(counting.describe())
@@ -489,6 +503,7 @@ def run(max_runs=None, log=print, stop=None, pause=None, on_status=None, act_swi
             say(f"This script was held up for {round((time.time() - passed) / 60)} min (the game "
                 "or the PC wasn't answering)")
         passed = time.time()
+        fight.keep_auto()
         hwnd, region = find_window()
         if region and time.time() < game_picture_until:
             frame = game_frame(region)   # Windows' picture failed a moment ago: the game's own
@@ -714,11 +729,9 @@ def run(max_runs=None, log=print, stop=None, pause=None, on_status=None, act_swi
                 # EXP / item motions first
                 if streak == STUCK_REPEAT_FOR.get(button, RESULTS_REPEAT if button in
                                                   results_steps else STUCK_REPEAT):
-                    STUCK_DIR.mkdir(exist_ok=True)
-                    shot = STUCK_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}_{name}.png"
-                    cv2.imwrite(str(shot), frame)
-                    say(f"{name} tapped {streak} times in a row and the screen hasn't moved on "
-                        f"- saved {shot.name} in the stuck folder")
+                    shot = pictures.save(STUCK_DIR, name, pictures.jpeg(frame) or b"")
+                    say(f"{name} tapped {streak} times in a row and the screen hasn't moved on"
+                        + (f" - saved {shot.name} in the stuck folder" if shot else ""))
                 last = f"{name} ({score:.2f})"
                 if streak == 1 and not button.startswith(EVERY_PREFIX):
                     flow.press(name)
@@ -762,13 +775,17 @@ def run(max_runs=None, log=print, stop=None, pause=None, on_status=None, act_swi
                 repeat_button, warned = None, False
             elif not_yet:
                 show(f"Waiting: {not_yet} is showing, not pressable yet")
+            elif time.time() - last_action > STALL_WARNING and fight.on_auto():
+                warned = False     # 3.0: the battle plays itself, nothing's wrong
+                stuck.clear()
+                show("In a battle, on auto")
             elif time.time() - last_action > STALL_WARNING:
                 if not warned:
                     say(f"nothing recognised for {STALL_WARNING}s - unknown screen/popup? "
                         "(Test buttons on screen / `python farm.py test` shows the scores)")
                     warned = True
                 if status:
-                    stuck.look()
+                    stuck.look(fight.too_long())
                 show(f"Stuck: nothing recognised for {STALL_WARNING}s+")
             else:
                 stuck.clear()

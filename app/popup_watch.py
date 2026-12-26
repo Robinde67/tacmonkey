@@ -11,10 +11,12 @@ UI-free: the farms pass their own press(element) and log(text, tag).
 """
 import base64
 import json
+import os
 import re
 import time
 
 import app_config
+import pictures
 import stats
 import way_back
 
@@ -27,7 +29,9 @@ SAFE_TEXTS = ("Close", "Cancel", "Later", "View Later", "Back", "閉じる", "�
 # never pressed, whatever else matches (spending, buying, summoning): button names, texts
 NEVER_ENDS = ("buy", "summon", "gacha", "decide", "exchange", "purchase", "ok")
 NEVER_TEXTS = ("Buy", "Summon", "Exchange", "Purchase", "Confirm", "OK", "決定", "購入", "交換")
-seen = set()   # popups already saved this session
+seen = set()   # popups already met this session
+# windows the game asks and says many different things in: saved again when the words are new
+MANY = "Win_Btn_"
 
 
 def clean(t):
@@ -99,12 +103,38 @@ def known_dialog(els):
     return None
 
 
+def file_name(info):
+    return re.sub(r"\W+", "_", info["root"].replace("(Clone)", "")).strip("_")[:40]
+
+
+def words(info):
+    """What a popup says, without its numbers (a count or a timer isn't another popup)."""
+    return sorted(re.sub(r"\d+", "#", t) for t in [*info.get("texts", ()), info.get("says") or ""] if t)
+
+
+def saved_before(info):
+    """The base path of this popup's picture if the popups folder has it already (3.0: once each,
+    not once a session), or None."""
+    many = MANY in info["root"]
+    try:
+        for f in POPUP_DIR.glob(f"*_{file_name(info)}.json"):
+            if f.stem[16:] != file_name(info):
+                continue
+            if not many or words(json.loads(f.read_text(encoding="utf-8"))) == words(info):
+                for x in POPUP_DIR.glob(f.stem + ".*"):
+                    os.utime(x)          # seen again: Send report takes it along
+                return f.with_suffix("")
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+    return None
+
+
 def save(info, shot=None):
     """Screenshot (shot(): jpeg bytes or None) + buttons of a popup, in the popups folder.
     Returns the base path saved (without extension), or None if it couldn't be."""
     try:
         POPUP_DIR.mkdir(exist_ok=True)
-        name = re.sub(r"\W+", "_", info["root"].replace("(Clone)", "")).strip("_")[:40]
+        name = file_name(info)
         base = POPUP_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}_{name}"
         data = {k: v for k, v in info.items() if k != "safe"}
         data["safe"] = info["safe"]["path"] if info.get("safe") else None
@@ -113,6 +143,7 @@ def save(info, shot=None):
         jpg = shot() if shot else None
         if jpg:
             base.with_suffix(".jpg").write_bytes(jpg)
+        pictures.tidy(POPUP_DIR)
         return base
     except OSError:
         return None
@@ -148,13 +179,19 @@ def handle(els, press, log, shot=mod_shot, known=None):
     info = find(els, known)
     if not info:
         return None
-    if info["root"] not in seen:
-        seen.add(info["root"])
+    key = info["root"]
+    if MANY in key:            # its words, not only its buttons'
+        info["says"] = way_back.root_text(key)
+        key += "|".join(words(info))
+    if key not in seen:
+        seen.add(key)
         stats.event("popup", popup=info["root"].replace("(Clone)", ""), known=False)
-        base = save(info, shot)
+        had = saved_before(info)
+        base = had or save(info, shot)
         texts = ", ".join(t for t in info["texts"][:8]) or "no text"
         log(f"  Unknown popup {info['root'].replace('(Clone)', '')}: {texts}"
-            + (f" - saved in the popups folder ({base.name})" if base else ""), "warn")
+            + (f" - {'its picture is' if had else 'saved'} in the popups folder ({base.name})"
+               if base else ""), "warn")
     if info["safe"]:
         what = clean(info["safe"].get("text")) or info["safe"]["path"].split("/")[-1]
         log(f"  Closed it: {what}")

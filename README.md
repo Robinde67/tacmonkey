@@ -17,27 +17,33 @@ your mouse.
 Windows may warn that the setup is from an unknown publisher (it isn't code-signed): click
 **More info > Run anyway**. To remove it, run the setup again and use its **Uninstall...** button.
 
-### The 2.0 window
+### The window
 
-From 2.0, TACMonkey opens in a new window (Microsoft Edge WebView2, which Windows 10 and 11
-normally have): Scripts, Box events, Daily, Shops (with a search box for shops and items), VCR,
-Leaves, Buttons and Settings, with the messages on the right and **Pause F8** / **Stop F9** at the
-top. Everything runs the same farms as before, on the same buttons, scripts and settings.
-
-The 1.9 window is still there: **Settings > Open the old window**, or turn on **Start in the old
-window**. **Customize** opens it for editing scripts. If a PC has no WebView2, TACMonkey opens
-the old window by itself and says why in its log.
+TACMonkey opens in a Microsoft Edge WebView2 window, which Windows 10 and 11 normally have. If a PC
+has none, TACMonkey says so and opens Microsoft's download page (free). The older
+window (1.9) was removed in 3.0.
 
 ### Updates
 
 On start, TACMonkey asks GitHub whether a newer release exists (turn this off with **Check for
-updates when TACMonkey starts**, or press **Check now**). If there is one, a bar offers
-**Update** (in the 2.0 window: the yellow **Update to ...** button at the top). The new setup is downloaded and checked against the release's `SHA256SUMS.txt`.
+updates when TACMonkey starts**, or press **Check now**). If there is one, there is a
+yellow **Update to ...** button at the top. The new setup is downloaded and checked against the release's `SHA256SUMS.txt`.
 TACMonkey then closes, the setup updates the app and the mod (BepInEx is left as it is), and
 the app opens again. Buttons, scripts and settings stay. Close the game first so the mod can be
 updated too. Running the new setup by hand works the same way.
 
 If the game has a different mod version than the app expects, the log says so.
+
+### Battles and error pictures (3.0)
+
+- **Keep auto on in battles** (Settings, off by default): when a battle starts with auto off, its
+  auto button is pressed once. Turn it off by hand and it stays off for that battle. Multiplayer
+  battles are left alone. It needs the mod 1.3.6, like retreating.
+- A script that waits while a battle plays on auto isn't stuck: no warning and no picture, unless
+  one battle goes on for half an hour.
+- **Save an error picture after** (Settings, 5 minutes by default): how long a script recognises
+  nothing before its picture goes in the `stuck` folder. The log still says so after 30 seconds.
+- The `stuck` and `popups` folders keep the newest 20 pictures each, none older than 14 days.
 
 ### Health, Send report, Start the game (2.9)
 Settings > **Health** looks at what TACMonkey needs: the game and its picture, the mod's version and
@@ -68,8 +74,8 @@ stays).
 
 | Folder | What's in it |
 |---|---|
-| `app/` | The story farm (`farm.py`, with `app_config.py` for the version and folders, `gamewin.py` for the game window and the mod connection, `script_store.py` / `script_share.py` / `flow_data.py` for scripts, `vision.py` for finding buttons and `item_goal.py`), its window (`farm_ui.pyw`, with `farm_ui_box.py`), the Genesis / Ex Genesis farm (`genesis_farm.py`), the box event farm (`box_farm.py`), the Daily run (`daily_farm.py`, `daily_model.py`), the coin shop scanner (`shop_scan.py`, `shop_model.py`), the event scanner (`event_scan.py`), the shared mod client (`mod_client.py`), live data (`live_data.py`, `texts.py`) and unit portraits (`portraits/`) |
-| `data/live/` | What the Dev page publishes: box events, pushed scripts and changed wording (every TACMonkey downloads it) |
+| `app/` | The story farm (`farm.py`, with `app_config.py` for the version and folders, `gamewin.py` for the game window and the mod connection, `script_store.py` / `script_share.py` / `flow_data.py` for scripts, `vision.py` for finding buttons and `item_goal.py`), its window (`tacmonkey_web.pyw`, `web_main.py`, `api.py`, with the pages in `web/`), the Genesis / Ex Genesis farm (`genesis_farm.py`), the box event farm (`box_farm.py`), the Daily run (`daily_farm.py`, `daily_model.py`), the coin shop scanner (`shop_scan.py`, `shop_model.py`), the event scanner (`event_scan.py`), the shared mod client (`mod_client.py`), live data (`live_data.py`) and unit portraits (`portraits/`) |
+| `data/live/` | What the Dev page publishes: box events and pushed scripts (every TACMonkey downloads it) |
 | `mod/TACAutoTap/` | BepInEx 6 IL2CPP plugin: presses UI buttons from inside the game over 127.0.0.1:47613 |
 | `tools/` | `modtest.py` (talk to the mod by hand), Genesis loot reader (`--extra` for Extra stages) and reports, and the BepInEx loader patcher |
 | `data/genesis/` | Unit shard drops of all 95 Genesis Hard stages (table, list, full loot CSV, raw results), and what the Extra stages drop |
@@ -79,10 +85,10 @@ stays).
 ## Run the farm
 
 1. Install Python 3.11+ and run `pip install -r app/requirements.txt`.
-2. Double-click `app/farm_ui.pyw`.
-3. A fresh copy has no button images. On first start it offers to import them from another copy
-   (any folder with a `buttons` and/or `scripts` folder). You can also do it later with
-   **Customize > Import buttons**, or capture your own there.
+2. Double-click `app/tacmonkey_web.pyw`.
+3. A fresh copy has no button images. Import them from another copy (any folder with a
+   `buttons` and/or `scripts` folder) with **Customize > ⋯ > Import buttons**, or capture your own
+   there.
 
 Without the mod, the farm uses touch taps (the game window must stay uncovered). With it, a script only touches a button the mod could not press for 15 seconds.
 
@@ -196,19 +202,18 @@ notification (Resume or F8 carries on). The title screen button is never pressed
 its two buttons' texts; the first time it shows, the log notes its object's name.
 
 **Open slots in your party** (1.9): "There's one or more open slots in your party. Start anyway?"
-(Road to the Top's fixed party) gets **Confirm** in the Daily run and the VCR farm, but only
+(Road to the Top's fixed party) gets **Confirm** in the Daily run, but only
 within 15 s of their own Go.
 
 **Unknown popups** (1.9.2): when a farm or script has been stuck a while, it looks for a window
-no farm knows. It saves a screenshot and the window's texts in the `popups` folder (once a
-session), then closes it only through **Close**, **Later**, **Cancel** or **Back** - never OK,
+no farm knows. It saves a screenshot and the window's texts in the `popups` folder (once
+for each popup), then closes it only through **Close**, **Later**, **Cancel** or **Back** - never OK,
 Buy, Exchange or Summon. With none of those, a built-in farm pauses and says so. A screen no route
 knows is handled too: a results screen is left with End Quest, a battle is waited out, a loading
 screen given 30 s.
 
 **From the title screen** (1.9.2): Box events, Genesis, Daily and Shops can start on the game's
-title screen too. The farm taps to start and waits for the home screen. VCR still starts on an
-open quest.
+title screen too. The farm taps to start and waits for the home screen.
 
 **Every script:** for other popups that can show up in any script (or the Peddler Shop without
 the mod), capture the button once and pick **Press in every script** in its look's ⋯ menu. Every
@@ -298,23 +303,6 @@ Confirm Exchange) or a shop's Update. Needs TAC Auto Tap 1.3.2 (its `shopitems` 
 **Sort by** orders the shop list: coins for all left, coins still to farm, coins owned, the share
 you can buy, items not bought or sold out, name, or last read; the button next to it flips it.
 
-## VCR farm
-
-Every finished run adds 0.1% to each equipped memento's progress (錬金境界値 on the result
-screen); at 100% the memento's VCR is earned. The **VCR** page replays the quest you're on until
-every equipped memento is at 100%:
-
-- Open any quest's team screen and press **Start VCR farm**.
-- Each run: **Go** → the battle plays on auto → Quest Missions (closed by tapping empty space) →
-  EXP count-up (skipped) → result screen → **Try Again!** → **Go** again. A "Peddler Shop:
-  Bazaar Found!" popup gets **View Later**.
-- After each run the log shows every memento's %. Once they're all at 100% or more, the farm
-  stops on the result screen.
-- **Use leaves when AP runs out**: refills with Alchemy Drops using the Leaves page's settings
-  and limits. Off: the farm stops when AP runs out.
-
-The farm reads the screen through the mod, so it doesn't need button images.
-
 ## Dev page (developer only)
 
 **Ctrl+Shift+D** turns on a **Dev** page (saved in `dev.json`, only on that PC). It needs a
@@ -344,9 +332,6 @@ fine-grained GitHub token with *Contents: read and write* on this repository onl
   then asks once: **Add it** (added as a new script, nothing of theirs is changed), **Not now**
   (asks on the next start) or **Never for this one**. A new push of the same script asks again.
   The file is checked against its SHA-256 before it's added.
-- **Texts.** **Edit texts...** lists every piece of wording on the pages (search, built-in text,
-  what players see). Changes go out with **Publish texts**. Text with `{fields}` keeps them; an
-  edit that doesn't fit falls back to the built-in wording.
 
 `app/event_scan.py` also runs on its own: `python event_scan.py` scans every event's quests and
 loot into `event_scan.json` (`--survey` for quest rows only).

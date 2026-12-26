@@ -149,6 +149,7 @@ class VcrFarm(PartyMixin, GenesisFarm):
             if state == "battle":
                 if stuck_for > BATTLE_MAX:
                     raise RuntimeError("the battle has been going for 30 minutes - is auto on?")
+                self.keep_auto()
                 self.sleep(2.0)
                 continue
             if stuck_for > STUCK:

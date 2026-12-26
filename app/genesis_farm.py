@@ -23,6 +23,7 @@ import threading
 import time
 
 import app_config
+import battle
 import event_scan
 import gamewin
 import notify
@@ -171,13 +172,15 @@ def plan(data, units, counts=None, solo=False):
     return sorted(stages.values(), key=lambda s: (-s["chapter"], s["hard"]))
 
 
+NO_RETREAT = ("  Retreating needs the TAC Auto Tap mod 1.3.6 or newer: close the game and run the "
+              "TACMonkey setup. Until then the stages are farmed as with the switch off")
 ELEMENTS = ("Fire", "Water", "Thunder", "Wind", "Light", "Dark")   # Ex drops "Fire Soul Shard" ...
 
 
 class GenesisFarm(ModClient):
     def __init__(self, log=print, stop=None, mode="hard", pause=None, status=None, leaves=None,
                  on_shards=None, counter=None, play=False, party=None, record=False,
-                 on_parties=None):
+                 on_parties=None, retreat=None, retreat_most=None):
         super().__init__(log, stop)
         self.pause = pause or threading.Event()   # set = pause before the next stage
         self.status = status or (lambda text: None)
@@ -198,6 +201,11 @@ class GenesisFarm(ModClient):
         # (party: a name, or a callable(stage key) -> name), and today's shards recorded by the
         # event / chapter they came from (shard_day) for the Box events page's Shards popup
         self.autoplay = bool(play) and mode == "hard"   # not "play": DailyFarm.play is a method
+        # 3.0: the ticked units (None: off). A stage that also drops others is played on auto,
+        # leaving each battle that none of them is in (box_retreat.py)
+        self.retreat = set(retreat) if retreat and mode == "hard" else None
+        self.retreat_most = retreat_most
+        self.stage_units = {}     # Hard stage -> the units that drop there (run() fills it)
         self._player = None
         self.party = party
         self.party_memo = {}      # "first": the party the game had before a stage switched it
@@ -214,6 +222,7 @@ class GenesisFarm(ModClient):
         except TypeError:   # a plain log(text) callback
             self.log(text)
 
+    playing = False     # the stage being farmed is played for a ticked unit, the switch off
     stage_from = None   # when the stage being farmed was started (stats)
     MISS_CODES = {"no shards this time": "none", "couldn't skip": "cant_skip",
                   "not found on the map": "not_found", "team screen didn't open": "team_screen",
@@ -224,9 +233,30 @@ class GenesisFarm(ModClient):
         """2.9: one stage for the stats file: how it went, how long it took, what it gave."""
         now = time.time()
         stats.event("stage", stage=key, source=self.source, mode=self.mode, outcome=outcome,
-                    got=got, runs=self.skips, auto=self.autoplay, lag=round(self.lag, 1),
+                    got=got, runs=self.skips, auto=self.autoplay or self.playing,
+                    retreats=self.retreats_of(key, True) or None, lag=round(self.lag, 1),
                     secs=round(now - self.stage_from, 1) if self.stage_from else None)
         self.stage_from = now
+
+    def wants(self, units, ex=False):
+        """The ticked units to retreat for on a stage dropping these units, or an empty set."""
+        if not self.retreat or ex:
+            return set()
+        import box_retreat   # imported here: it imports this file
+        return box_retreat.wanted(units, self.retreat)
+
+    def check_retreat(self):
+        """At the start of a run: retreating needs a mod that can read a battle's drops."""
+        if self.retreat:
+            import box_retreat
+            if not box_retreat.mod_ready(self.send("ping")):
+                self.say(NO_RETREAT, "bad")
+                self.retreat = None
+
+    def retreats_of(self, name, told=False):
+        """How many battles of this stage were left. told: it's in the stats now, count afresh."""
+        counts, name = getattr(self._player, "stage_retreats", {}), (name or "").removesuffix(" (part)")
+        return counts.pop(name, 0) if told else counts.get(name, 0)
 
     def miss(self, key, why, text=None):
         """A stage that gave no shards this run: its line in red, and counted for the report."""
@@ -240,8 +270,10 @@ class GenesisFarm(ModClient):
             self.miss(key, "no shards this time", f"  {key}: done - no shards this time")
             return
         self.gave += 1
+        left = self.retreats_of(key)
         self.stat_stage(key, "part" if key.endswith(" (part)") else "done", got)
-        self.log(f"  {key}: done - " + ", ".join(f"{u} x{n}" for u, n in got.items()))
+        self.log(f"  {key}: done - " + ", ".join(f"{u} x{n}" for u, n in got.items())
+                 + (f", {left} retreat{'s' * (left != 1)}" if left else ""))
         for u, n in got.items():
             self.shards[u] = self.shards.get(u, 0) + n
         if self.record:
@@ -313,6 +345,17 @@ class GenesisFarm(ModClient):
         if not e:
             raise RuntimeError(f"{what} wasn't on screen to tap")
         return self.tap((e["x"], e["y"]))
+
+    _fight = None
+
+    def keep_auto(self):
+        """3.0, a battle is on: with "Keep auto on in battles", auto is turned on if it's off."""
+        if not battle.keep_on():
+            return
+        if self._fight is None:
+            self._fight = battle.Battle(self.send, self.elements, lambda e: self.press(e, "Auto"),
+                                        self.log, self.send("ping"))
+        self._fight.keep_auto()
 
     def find_ok(self, wait=0.0):
         """The OK button of the open dialog (either width of "OK"), waiting up to `wait` s."""
@@ -878,11 +921,12 @@ class GenesisFarm(ModClient):
                       f"  {key}: team screen didn't open - skipped")
             return
         self.sleep(SETTLE)
-        if self.autoplay:
+        want = self.wants(self.stage_units.get(st["stage"], ()))
+        if self.autoplay or want:
             most = att[1] if att else SKIPS
             self.skips = most - (att[0] if att else 0)
             self.play_stage(self.day_key(st), key, most,
-                            lambda: self.on_map() and not self.popup_title())
+                            lambda: self.on_map() and not self.popup_title(), want=want)
             return
         got, skipped = self.skip_stage(key)
         self.note_done(st, att[1] if att else SKIPS)   # skipped, or no attempts left
@@ -921,14 +965,19 @@ class GenesisFarm(ModClient):
         p = self.party(key) if callable(self.party) else self.party
         return p or "Keep current"
 
-    def play_stage(self, key, name, most, back_here, close_popups=None):
+    def play_stage(self, key, name, most, back_here, close_popups=None, want=()):
         """On the team screen: self.skips runs on auto (the attempts left today), with the
-        stage's party, the shards counted, then back to the event's list / map (back_here)."""
-        import box_play   # imported here: it imports this file
+        stage's party, the shards counted, then back to the event's list / map (back_here).
+        want: leave each battle that none of these units is in, and start it again (3.0)."""
+        import box_play   # imported here: they import this file
+        import box_retreat
         if self._player is None:
             self._player = box_play.BoxPlayer(self)
         self._player.parties = list(self.parties_known or self._player.parties)
         self._player.on_parties = self.on_parties
+        self._player.want = frozenset(want)
+        self._player.most_retreats = box_retreat.most(self.retreat_most)
+        self.playing = True
         runs = self.skips
         try:
             got, played = self._player.play_stage(name, runs, back_here, self.party_for(key))
@@ -1094,7 +1143,8 @@ class GenesisFarm(ModClient):
             got = ", ".join(f"{el} x{n}" for el, n in self.elemental().items()) or "none"
             return f"Elemental shards this run: {got}"
         got = ", ".join(f"{u} x{n}" for u, n in self.shards.items()) or "none"
-        return f"Shards this run: {got}"
+        left = getattr(self._player, "retreats", 0)
+        return f"Shards this run: {got}" + (f" ({left} retreat{'s' * (left != 1)})" if left else "")
 
     def wait_if_paused(self):
         """Pause point (between stages). True if it paused - the caller then finds its way back,
@@ -1118,6 +1168,9 @@ class GenesisFarm(ModClient):
         if unknown:
             raise RuntimeError(f"unknown picks: {unknown}")
         order = plan(data, units, counts, solo and self.mode == "hard")
+        if self.mode == "hard":
+            self.stage_units = shared_owners(data)
+        self.check_retreat()
         name = "Genesis farm" if self.mode == "hard" else "Ex Genesis farm"
         if self.counter is not None:   # straight to the stages left today
             done = [s for s in order if self.counter.finished(self.day_key(s), SKIPS)]
@@ -1140,7 +1193,7 @@ class GenesisFarm(ModClient):
                         if self.mind_reset():
                             chapter = None
                         self.source = f"Genesis · {st['chapter_name']}"   # titled by the page
-                        self.stage_from = time.time()
+                        self.stage_from, self.playing = time.time(), False
                         if st["chapter"] != chapter:
                             chapter = None
                             self.log(f"ch{st['chapter']} {st['chapter_name']}")
