@@ -406,6 +406,75 @@ def t_box_retreat_switch():
     a.set("retreat_most", "")
 
 
+def t_box_retreat_per_unit():
+    """3.0.1: every ticked unit has its own Retreat switch (on to start with). A unit switched off
+    isn't waited for, "*" switches all of them, and with none on the farm isn't asked to retreat."""
+    import box_farm
+    import genesis_farm
+    import gamewin
+    import live_data
+    a = fresh()
+    a.set("box_retreat", True)
+    events = a._box.live["events"]
+    eid, q = next((e, q) for e, ev in events.items() for q in ev["quests"]
+                  if len(live_data.quest_units(q)) > 2 and not live_data.is_ex(q))
+    one, two = live_data.quest_units(q)[:2]
+    shared = next(us for us in a._box.gowners.values() if len(us) > 1)
+    gen = sorted(shared)[0]
+    alone = [u for u, d in a._box.gdata.items()
+             if all(len(a._box.gowners[s["stage"]]) == 1 for s in d["stages"])]
+    a._s["box_units"], a._s["genesis_units"] = [one, two], [gen] + alone[:1]
+    a._s["retreat_off"] = {}
+
+    def rows(v, mode):
+        return {r["unit"]: r["retreat"] for g in v["groups"] for r in g["rows"]
+                if r["mode"] == mode and r["on"] and (mode == "hard" or g["eid"] == eid)}
+
+    def waits(v):
+        g = next(g for g in v["groups"] if g.get("eid") == eid)
+        return next(s for s in g["stages"] if s["key"] == box_farm.quest_key(eid, q))["wanted"]
+    v = a.box_view()
+    assert rows(v, "box") == {one: True, two: True} and waits(v) == sorted([one, two]), v
+    assert rows(v, "hard")[gen] is True and all(rows(v, "hard")[u] is None for u in alone[:1])
+    assert (v["retreat_units"], v["retreat_of"], v["retreat_text"]) == (3, 3, "retreats for 3 units")
+    v = a.box_retreat_unit("box", two, False)
+    assert rows(v, "box") == {one: True, two: False} and waits(v) == [one]
+    assert v["retreat_text"] == "retreats for 2 of 3 units"
+    assert web_models.Settings(DATA / "ui_settings.json").get("retreat_off")["box"] == [two]
+    made, real, pong = [], (box_farm.BoxFarm, genesis_farm.GenesisFarm), gamewin.mod_status
+
+    class Fake:
+        leaves_used, mini_used = 0, 0
+
+        def __init__(self, **kw):
+            self.mapper = type("M", (), {})()
+            made.append(("genesis" if "mode" in kw else "box", kw["retreat"]))
+
+        def run(self, *args, **kw):
+            return "Finished."
+    box_farm.BoxFarm = genesis_farm.GenesisFarm = Fake
+    gamewin.mod_status = lambda: "pong 1.3.6 1x1"
+    try:
+        assert a._box_work(a._runner) == "Finished."
+        assert [r for k, r in made if k == "box"] and all(r == {one} for k, r in made if k == "box"), made
+        assert [r for k, r in made if k == "genesis"] == [{gen, *alone[:1]}], made
+        v = a.box_retreat_unit("", "*", False)
+        assert rows(v, "box") == {one: False, two: False} and rows(v, "hard")[gen] is False
+        assert v["retreat_text"] == "retreats for no unit" and waits(v) == []
+        made.clear()
+        assert a._box_work(a._runner) == "Finished." and all(r is None for _k, r in made), made
+    finally:
+        box_farm.BoxFarm, genesis_farm.GenesisFarm = real
+        gamewin.mod_status = pong
+    v = a.box_retreat_unit("", "*", True)
+    assert v["retreat_units"] == v["retreat_of"] == 3
+    for bad in (None, "x", {"box": "x"}, {"box": [1, None]}):   # an odd settings file: all on
+        a._s["retreat_off"] = bad
+        assert a.box_view()["retreat_units"] == 3, bad
+    a._s["retreat_off"] = {}
+    a.set("box_retreat", False)
+
+
 def t_queue_held_out():
     api.QUEUE = False
     try:

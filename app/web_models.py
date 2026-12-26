@@ -269,8 +269,54 @@ class Box:
         return self.main_only() and box_farm.off_main(self.live, eid, unit, self.mains)
 
     def ticked_in(self, eid):
-        """The ticked units this event is farmed for (3.0: the ones a retreat waits for)."""
+        """The ticked units this event is farmed for."""
         return {u for u in self.picks("box") if not self.skipped(eid, u)}
+
+    # 3.0.1: each unit's own Retreat switch. Saved are the units switched off, so a unit ticked
+    # later retreats like the rest
+    def retreat_off(self, mode="box"):
+        saved = self.s.get("retreat_off")
+        names = saved.get(mode) if isinstance(saved, dict) else None
+        return {u for u in names if isinstance(u, str)} if isinstance(names, list) else set()
+
+    def set_retreat(self, mode, unit, on):
+        """A unit's Retreat switch; unit "*": every ticked unit it makes a difference for."""
+        saved = self.s.get("retreat_off")
+        saved = dict(saved) if isinstance(saved, dict) else {}
+        for m in ("box", "hard") if unit == "*" else (mode,):
+            off = self.retreat_off(m)
+            these = {u for u in self.picks(m) if self.shares(m, u)} if unit == "*" else {unit}
+            saved[m] = sorted(off - these if on else off | these)
+        self.s["retreat_off"] = saved
+        self.s.save()
+
+    def shares(self, mode, unit, eid=None):
+        """Whether a stage this unit is farmed on (in this event) drops other units too: only
+        there can a retreat help."""
+        if mode == "hard":
+            return any(self.gowners.get(st["stage"], set()) - {unit} for st in
+                       genesis_farm.unit_stages(self.gdata, unit, set(self.picks("hard")),
+                                                self.s.flag("genesis_solo"), self.gowners))
+        return any(self.owners.get((q["event"], q.get("tab"), q["title"]), set()) - {unit}
+                   for q in self.unit_quests(unit)
+                   if (eid is None or q["event"] == eid) and not self.skipped(q["event"], unit))
+
+    def retreat_in(self, eid):
+        """The ticked units a retreat waits for in this event ("genesis": Genesis Hard)."""
+        if eid == "genesis":
+            return set(self.picks("hard")) - self.retreat_off("hard")
+        return self.ticked_in(eid) - self.retreat_off("box")
+
+    def retreat_count(self):
+        """(units a retreat waits for, units it could wait for), of the ticked ones."""
+        could = [(m, u) for m in ("box", "hard") for u in self.picks(m) if self.shares(m, u)]
+        off = {m: self.retreat_off(m) for m in ("box", "hard")}
+        return sum(u not in off[m] for m, u in could), len(could)
+
+    def retreat_text(self):
+        n, of = self.retreat_count()
+        return "retreats for no unit" if not n else \
+            f"retreats for {n} unit{'s' * (n != 1)}" if n == of else f"retreats for {n} of {of} units"
 
     def order(self):
         return live_data.clear_order(self.live, self.s.get("box_order") or None)
@@ -340,6 +386,8 @@ class Box:
         picks, gpicks = set(self.picks("box")), set(self.picks("hard"))
         expicks = set(self.picks("boxex"))
         off, own, teams = self.off(), self.own(), self.teams()
+        noretreat = {m: self.retreat_off(m) for m in ("box", "hard")}
+        waits, could = self.retreat_count()
         groups, total_left = [], 0
         counts, gcounts = self.counts("box"), self.counts("hard")
         for kind in self.order():
@@ -358,7 +406,10 @@ class Box:
                                  "count": gcounts.get(u), "most": len(self.gdata[u]["stages"]),
                                  "sub": "Hard " + ", ".join(st["stage"] for st in sts[:2])
                                  + (" …" if len(sts) > 2 else ""),
-                                 "left": left, "of": len(sts), "pic": self.gpics.get(u)})
+                                 "left": left, "of": len(sts), "pic": self.gpics.get(u),
+                                 # its Retreat switch (None: it shares no stage, so no use)
+                                 "retreat": u not in noretreat["hard"]
+                                 if self.shares("hard", u) else None})
                 groups.append({"kind": kind, "name": "Genesis (Hard)", "rows": rows,
                                "solo": self.s.flag("genesis_solo"), "party": teams.get(kind, ""), "off": kind in off,
                                "on": bool(gpicks) and kind not in off})
@@ -380,7 +431,9 @@ class Box:
                                  "on": on, "left": left, "of": len(mine), "skip": skip,
                                  "sub": "Main unit" if u in mains else
                                  ("main event only" if skip else ""), "main": u in mains,
-                                 "pic": self.pics.get(u)})
+                                 "pic": self.pics.get(u),
+                                 "retreat": u not in noretreat["box"]
+                                 if self.shares("box", u, eid) else None})
                 exq = self.exev.get(eid)
                 if exq:   # 2.2.1: the EX stages, one tile next to the units, skip tickets only
                     left = sum(1 for q in exq if not c.finished(box_farm.quest_key(eid, q),
@@ -403,7 +456,7 @@ class Box:
                                        # the ticked units a retreat waits for ([]: no retreats here)
                                        "wanted": sorted(box_retreat.wanted(
                                            [] if live_data.is_ex(q) else live_data.quest_units(q),
-                                           self.ticked_in(eid))),
+                                           self.retreat_in(eid))),
                                        "party": teams.get(key, "")})
                     todo = sum(1 for s in stages if s["on"] and s["left"] > 0)
                     total_left += 0 if eid in off else todo
@@ -423,6 +476,7 @@ class Box:
                 "play": self.s.flag("box_play"),
                 "retreat": self.s.flag("box_retreat"),
                 "retreat_most": box_retreat.most(self.s.get("retreat_most")),
+                "retreat_units": waits, "retreat_of": could, "retreat_text": self.retreat_text(),
                 "party": self.party(),
                 "parties": ["Keep current"] + [n for n in self.s.get("parties") or []
                                                if isinstance(n, str)],
