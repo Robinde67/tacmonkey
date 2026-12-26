@@ -660,7 +660,7 @@ class Api(EditorMixin, DevMixin):
             jobs = self._box.jobs()
             return (f"{len(jobs)} events · {self._box.order_text()}"
                     + (" · played on auto" if self._s.flag("box_play") else "")
-                    + (" · retreats for ticked units" if self._s.flag("box_retreat") else "")) if jobs \
+                    + (" · " + self._box.retreat_text() if self._s.flag("box_retreat") else "")) if jobs \
                 else "nothing ticked"
         if k == "ex":
             n = len(self._s.get("ex_units") or [])
@@ -1518,6 +1518,8 @@ class Api(EditorMixin, DevMixin):
             if not box_retreat.mod_ready(gamewin.mod_status()):
                 r.log(genesis_farm.NO_RETREAT.strip(), "warn")
                 retreat = False
+            elif not self._box.retreat_count()[0]:
+                retreat = False   # every unit's own switch is off
         stats.event("setup", events=len(jobs), play=play, retreat=retreat, engine=self._s.flag("engine", True),
                     leaves=leaf_settings(self._s))
         # 2.2: box events and Genesis Hard are one pass with the same switches: play on auto,
@@ -1543,7 +1545,7 @@ class Api(EditorMixin, DevMixin):
                 if kind == "box":
                     data = {"format": 1, "events": {eid: live["events"][eid]}}
                     f = box_farm.BoxFarm(data=data, counter=box_farm.DayCounter(),
-                                         retreat=self._box.ticked_in(eid) if retreat else None,
+                                         retreat=self._box.retreat_in(eid) if retreat else None,
                                          **extra, **common)
                     f.leaves_used, f.mini_used, f.parties_known = used, mini, known
                     f.party_memo = memo
@@ -1554,7 +1556,8 @@ class Api(EditorMixin, DevMixin):
                                    own={eid: own[eid]} if eid in own else None)
                 else:
                     f = genesis_farm.GenesisFarm(mode="hard", counter=box_farm.DayCounter(),
-                                                 record=True, retreat=units if retreat else None,
+                                                 record=True, retreat=self._box.retreat_in("genesis")
+                                                 if retreat else None,
                                                  **extra, **common)
                     f.leaves_used, f.mini_used, f.parties_known = used, mini, known
                     f.party_memo = memo
@@ -2011,8 +2014,7 @@ class Api(EditorMixin, DevMixin):
     def box_view(self):
         v = self._box.view()
         v["messages"] = self._runner.messages()
-        v["orders"] = [{"key": "", "text": "Developer's order: "
-                        + self._box.order_text(live_data.clear_order(self._box.live))}] + [
+        v["orders"] = [{"key": "", "text": "Developer's order"}] + [
             {"key": ",".join(o), "text": self._box.order_text(list(o))}
             for o in itertools.permutations(live_data.KINDS)]
         return v
@@ -2045,6 +2047,12 @@ class Api(EditorMixin, DevMixin):
         """Trim a unit: only its first n quests / stages (2.2)."""
         if not self._runner.busy():
             self._box.set_count("box" if mode == "box" else "hard", unit, n)
+        return self.box_view()
+
+    def box_retreat_unit(self, mode, unit, on):
+        """3.0.1: a unit's own Retreat switch; unit "*": all the ticked ones."""
+        if not self._runner.busy():
+            self._box.set_retreat("box" if mode == "box" else "hard", str(unit), bool(on))
         return self.box_view()
 
     def box_party(self, name):

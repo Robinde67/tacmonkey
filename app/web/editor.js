@@ -389,8 +389,11 @@ function partySel(d, cur) {
 // a ticked tile's line: how many of the unit's quests / stages to do (trimming)
 function unitMore(d, r) {
   const n = r.count || r.most, lock = busy() ? "disabled" : "";
-  if (r.most <= 1) return "";
-  return `<span class="uo" data-act="noop"><span class="trim">Do<span class="step"><button data-act="bcount" data-mode="${r.mode}" data-k="${esc(r.unit)}" data-d="-1" aria-label="Fewer" ${lock || (n <= 1 ? "disabled" : "")}>−</button><b>${n}</b><button data-act="bcount" data-mode="${r.mode}" data-k="${esc(r.unit)}" data-d="1" aria-label="More" ${lock || (n >= r.most ? "disabled" : "")}>+</button></span>of ${r.most}</span></span>`;
+  // 3.0.1: its own Retreat switch, only while retreating is on and where it shares a stage
+  const rt = !d.retreat || r.retreat == null ? "" : `<button class="opt rt" data-act="bretreat" data-mode="${r.mode}" data-k="${esc(r.unit)}" data-v="${r.retreat ? "" : "1"}" aria-label="Retreat for ${esc(r.unit)}" title="${r.retreat ? `Battles that don't drop ${esc(r.unit)} are left, unless another unit you retreat for drops` : `No retreats for ${esc(r.unit)}. On a stage shared with a unit you do retreat for, battles that drop only ${esc(r.unit)} are left too`}" ${lock}><span class="tg" role="switch" aria-checked="${r.retreat}"></span>Retreat</button>`;
+  if (r.most <= 1 && !rt) return "";
+  if (r.most <= 1) return `<span class="uo" data-act="noop">${rt}</span>`;
+  return `<span class="uo" data-act="noop"><span class="trim">Do<span class="step"><button data-act="bcount" data-mode="${r.mode}" data-k="${esc(r.unit)}" data-d="-1" aria-label="Fewer" ${lock || (n <= 1 ? "disabled" : "")}>−</button><b>${n}</b><button data-act="bcount" data-mode="${r.mode}" data-k="${esc(r.unit)}" data-d="1" aria-label="More" ${lock || (n >= r.most ? "disabled" : "")}>+</button></span>of ${r.most}</span>${rt}</span>`;
 }
 
 function shardsPop() {

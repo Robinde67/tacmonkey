@@ -228,10 +228,18 @@ on screen** to see whether the images match on their window.
 
 ## Box events
 
-The **Box events** page has two tabs along the top: **Box events** (box event and Genesis units)
-and **Genesis Ex** (the Extra stages, by chapter).
+The **Box events** page has the clear order on the left (tick an event to farm it, click it for its
+stages and teams) and the units on the right. **Options** (3.0.1) opens the farm's switches: play
+on auto, retreat, party, main event only, solo stages only, free archive unlocks, picture size.
 
-**Box events tab:** every box event that's live, with a tile per unit whose Soul Shards its
+**Retreat until a ticked unit drops** (3.0, off by default): on a stage that drops several units,
+each battle's drops are read as it loads, and it's left at once and started again when no unit you
+retreat for is in it. A retreat costs 10% of the AP and no attempt. Since 3.0.1 every ticked unit
+that shares a stage has its own **Retreat** switch on its tile (on to start with). Switched off, a
+unit isn't waited for: on a stage it shares with a unit you do retreat for, a battle that drops
+only the switched-off unit is left too. Needs the mod 1.3.6.
+
+**The units:** every box event that's live, with a tile per unit whose Soul Shards its
 quests drop (portrait, name, quests, how many are left today). Tick units (the number beside a
 ticked unit is how many of its quests to farm) and press **Start box farm**: it opens Quest >
 Event, goes into each event, and skips the quests that drop those units, with the same skip, AP
@@ -244,7 +252,7 @@ show first with a *Main unit* badge, and the event's other units are folded unde
 every unit. A unit that drops in several events shows once: under the event it's a main unit of,
 else the first one.
 
-**Solo stages only** (under the search, for box events; Genesis has its own): a quest that also
+**Solo stages only** (for all events in Options, or for one in its header; Genesis has its own): a quest that also
 drops another unit's Soul Shard is left out, unless every unit on it is ticked. A unit with only
 shared quests keeps them all and gets a `*`. The tiles' counts, the Archive counter and the farm
 follow it (Qilin's Eins: only Hard 5).
