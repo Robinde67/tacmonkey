@@ -98,10 +98,73 @@ def used():
     return box_farm.ArchiveSpend(99).used()
 
 
+def t_opens():
+    """When what was unlocked, the order it's farmed in, and what the page says."""
+    now = [box_farm.time.time()]
+    f = DATA / "opens.json"
+    mk = lambda: box_farm.ArchiveOpens(f, lambda: now[0])  # noqa: E731
+    o = mk()
+    o.unlocked("a", False)
+    now[0] += 60
+    o.unlocked("b", True)
+    o.seen("c", True)                      # by hand
+    assert o.free_used() == mk().free_used() == 1
+    o.save()
+    o = mk()
+    assert o.first(["x", "b", "a", "c", "y"]) == ["c", "a", "b", "x", "y"] and o.text("c") == "open"
+    assert o.text("a").startswith("open until ") and o.text("x") == ""
+    now[0] += 24 * 3600 - 30
+    assert o.ran_out("a") and not o.is_open("a") and o.is_open("b") and o.is_open("c") and not o.ran_out("x")
+    o.entered("a", True)                   # open all the same: unlocked again by hand
+    assert o.text("a") == "open"
+    o.shut("a", "used")
+    o.shut("g", "gone")
+    assert o.text("a") == "no unlock left today" and mk().text("g") == "couldn't be opened"
+    real, box_farm.game_day = box_farm.game_day, lambda now=None: "2099-01-01"
+    try:
+        assert o.text("a") == "" and o.text("g") == "couldn't be opened" and o.free_used() == 0
+    finally:
+        box_farm.game_day = real
+    o.entered("g", False)
+    assert o.text("g") == ""
+    o.no_free()
+    assert o.free_used() == 3
+    for bad in ("{broken", "[]", '{"open": {"a": 5, "b": {"seen": "x"}}, "closed": 3, "free": {"n": "x"}}'):
+        f.write_text(bad)
+        assert mk().text("a") == "" and mk().free_used() == 0, bad
+
+
+def t_archive_list_told_apart():
+    q = lambda t: [{"title": t + " - Hard 1", "loot": []}]  # noqa: E731
+    data = {"events": {"A": {"name": "My Funeral", "list": "archive", "quests": q("My Funeral")},
+                       "B": {"name": "Other", "list": "archive", "quests": q("At Dawn")},
+                       "C": {"name": "Live", "list": "boss battle list", "quests": q("Live")},
+                       "D": {"name": "Not there", "list": "archive", "quests": q("Not there")}}}
+    got = box_farm.archive_states(data, [("My Funeral, My Trial", False), ("At  dawn", True), ("Live", False)])
+    assert got == {"A": True, "B": False}, got
+
+
+def t_unlocks_are_told():
+    clean()
+    for text, most, want in ((FREE, 2, [False]), (PAID, 2, ["out", True]), (PAID, 0, ["out"])):
+        told, g = [], Game(text)
+        ms = map_scan.MapScanner(g, lambda t: None)
+        ms.event, ms.free_unlock, ms.spend = "ADVANCE_ZECHS", True, box_farm.ArchiveSpend(most)
+        ms.on_unlock, ms.on_free_out = told.append, lambda: told.append("out")
+        ms.unlock_free(el("list/Node_3/btn_open"), "Zechs", "Node_3")
+        assert told == want and ms.used_up is (text == PAID), told
+        clean()
+    # the game asked for something more and it was cancelled: not told as an unlock
+    told, g = [], Game(PAID, after=["Canvas/Shop/btn_ok", "Canvas/Shop/btn_cancel"])
+    ms = map_scan.MapScanner(g, lambda t: None)
+    ms.event, ms.free_unlock, ms.spend, ms.on_unlock = "ADVANCE_ZECHS", True, box_farm.ArchiveSpend(2), told.append
+    assert ms.unlock_free(el("list/Node_3/btn_open"), "Zechs", "Node_3") == "locked" and told == []
+
+
 def t_off_never_spends():
     clean()
     got, ms, log = unlock(Game(PAID), spend=False)
-    assert got == "locked" and used() == 0 and "never spends items" in ms.unlock_note, \
+    assert got == "locked" and used() == 0 and "to spend is 0" in ms.unlock_note, \
         ms.unlock_note   # not "the mod can't read the cost"
 
 

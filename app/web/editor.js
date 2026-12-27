@@ -306,8 +306,6 @@ R.dev = d => {
     `<div class="sec"><h3>Clearing order</h3><div class="ord">${d.order.map((o, k) => `${k ? "<i>›</i>" : ""}<button class="o ${o.k === sel ? "on" : ""}" data-act="devord" data-k="${o.k}">${esc(o.name)}</button>`).join("")}</div>` +
     `<div class="r"><button class="btn sm" data-act="devordmv" data-k="-1" ${sel ? "" : "disabled"} aria-label="Move left">◂</button><button class="btn sm" data-act="devordmv" data-k="1" ${sel ? "" : "disabled"} aria-label="Move right">▸</button><span class="sp"></span><button class="btn sm" data-act="devordpub" ${d.order_live || B ? "disabled" : ""}>Publish order</button></div>` +
     `<p>${d.order_live ? "Live: " + esc(d.live_order.join(" › ")) + (d.order_set ? "" : " (the built-in order)") : "<b style='color:var(--yel)'>Not published yet.</b> Live: " + esc(d.live_order.join(" › "))}. Players can still pick their own on Box events.</p></div>` +
-    `<div class="sec"><h3>Archive Accesses</h3><div class="r">${tg("set", d.archive_spend, "Spend my Archive Accesses (this PC only)", `data-k="archive_spend" title="Once the day's free unlocks are used, the box farm opens a locked event with 1 Archive Access, for events with Use a free unlock on. Never gems. Counts again from 0 at 00:00 GMT."`)}</div>` +
-    (d.archive_spend ? `<div class="r"><span>At most</span><input class="inp" data-in="archspend" style="width:48px;text-align:right" inputmode="numeric" value="${d.archive_spend_max}" aria-label="Archive Accesses a day"><span>a day, ${d.archive_spent} spent today</span></div>` : "") + `</div>` +
     `<div class="sec"><h3>Push a script</h3><select class="inp wide" data-in="devpush" aria-label="Script">${d.scripts.map(n => `<option ${n === pushSel ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>` +
     `<input class="inp wide" id="devnote" placeholder="What's new (players see it)"><div class="r"><span style="font-size:12.5px;color:var(--mut)">${d.pushed.length ? d.pushed.length + " pushed" : "none pushed"}</span><span class="sp"></span>` +
     `<button class="btn sm" data-act="devunpush" ${d.pushed.length && !B ? "" : "disabled"}>Remove…</button><button class="btn sm" data-act="devpush" ${B ? "disabled" : ""}>Push</button></div></div>` +
@@ -356,7 +354,7 @@ Object.assign(ACT, {
     devJob(await call("dev_publish", ev.eid), "Publishing…");
   },
   devtakeoff: async (a, k, d) => { const ev = d.event; if (needToken(d)) return;
-    if (await ask({title: "Take off live", text: `Take ${ev.name || ev.eid} (${ev.eid}) off for everyone?` + (ev.draft ? "\n\nYour draft of it stays." : ""), ok: "Take it off", danger: true})) devJob(await call("dev_take_off", ev.eid), "Taking it off…"); },
+    if (await ask({title: "Take off live", text: `Take ${ev.name || ev.eid} (${ev.eid}) off for everyone?\n\nEveryone's setup of it is forgotten: published again, it's a new event to them.` + (ev.draft ? "\n\nYour draft of it stays." : ""), ok: "Take it off", danger: true})) devJob(await call("dev_take_off", ev.eid), "Taking it off…"); },
   devord: a => { S.dev.ord = S.dev.ord === a.dataset.k ? null : a.dataset.k; draw(); },
   devordmv: async a => devSet(await call("dev_order_move", S.dev.ord, +a.dataset.k)),
   devordpub: async (a, k, d) => { if (needToken(d)) return;
@@ -370,7 +368,6 @@ Object.assign(ACT, {
     if (t === null) return; devSet(await call("dev_token", t)); },
 });
 Object.assign(CHG, {
-  archspend: async el => { await call("set", "archive_spend_max", el.value.trim()); return load(); },
   devlist: async el => { const d = S.data.dev; if (!d.event || !el.value) return; devSet(await call("dev_list", d.event.eid, el.value)); toast("Category changed: Publish to send it to everyone"); },
   devname: async el => { const d = S.data.dev; if (!d.event || el.value.trim() === d.event.name) return; devSet(await call("dev_name", d.event.eid, el.value)); toast("Name saved"); },
   devoldev: el => { S.dev.old.eid = el.value; },

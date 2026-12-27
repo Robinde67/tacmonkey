@@ -449,6 +449,17 @@ def t_box_free_unlock_per_event():
     a = _boxed(_live(a2={"name": "Three", "list": "archive", "main": ["Orion"], "quests": [_quest("D", "Orion")]}))
     v = a.box_want_everywhere("Orion", True)
     assert {e["eid"]: e["unlock"] for e in v["events"]} == {"e1": False, "a1": False, "a2": True, "genesis": False}
+    # ticked before it moved to the archive: unlocked if a main unit of it is wanted
+    for unit, on in (("Vettel", True), ("Orion", False)):
+        live = _live()
+        live["events"]["a1"]["list"] = "boss battle list"
+        b = _boxed(live)
+        b.box_want("a1", unit, True)
+        assert not _ev(b.box_view(), "a1")["unlock"]
+        b._box.reload(_live(), fetched=True)
+        assert _ev(b.box_view(), "a1")["unlock"] is on, unit
+    a = _boxed(_live(a2={"name": "Three", "list": "archive", "main": ["Orion"], "quests": [_quest("D", "Orion")]}))
+    v = a.box_want_everywhere("Orion", True)
     assert (_ev(v, "a2")["line"], _ev(v, "a1")["line"]) == (1, 0)
     assert _ev(a.box_unlock("a1", True), "a1")["unlock"]
     assert sorted(e["line"] for e in a.box_view()["events"]) == [0, 0, 1, 2]
@@ -460,7 +471,7 @@ def t_box_free_unlock_per_event():
     assert not _ev(a.box_unlock("e1", True), "e1")["unlock"]   # nothing to unlock there
 
 
-def t_box_list_name_favourite_hide_remove_order():
+def t_box_list_name_favourite_hide_order():
     a = _boxed()
     ids = lambda: [e["eid"] for e in a.box_view()["events"]]  # noqa: E731
     dev = ids()
@@ -488,19 +499,7 @@ def t_box_list_name_favourite_hide_remove_order():
     assert a._box.jobs() == [("box", "a1", ["Vettel"])]
     a.box_hide("e1", False)
     assert len(a._box.jobs()) == 2
-    a.box_remove("e1")
-    assert "e1" not in ids() and a._box.jobs() == [("box", "a1", ["Vettel"])]
-    a.box_want_everywhere("Orion", True)   # doesn't reach an event that's off the list
-    assert not a._box.setup("e1")["want"]
-    a.box_remove("genesis")
-    assert "genesis" in ids()
-    real = api.live_data.fetch
-    api.live_data.fetch = lambda: (_ for _ in ()).throw(OSError("no internet"))
-    try:
-        assert a.box_refresh() == {"ok": False, "why": "no internet"}   # it's on this PC: back anyway
-    finally:
-        api.live_data.fetch = real
-    assert "e1" in ids() and _ev(a.box_view(), "e1")["new"]
+    assert not hasattr(a, "box_remove")
 
 
 def t_box_new_events_start_off():
@@ -517,12 +516,32 @@ def t_box_new_events_start_off():
     b._box.reload(more, fetched=True)
     e = _ev(b.box_view(), "n1")
     assert not e["new"] and e["on"] and e["want"] == ["Orion"]
-    # taken off the list and back, with a restart and no internet since the update: still new
-    b = _boxed(box_units=["Orion"])
-    b.box_remove("e1")
-    b._box.bring_back()
-    b._box.reload(_live())
-    assert _ev(b.box_view(), "e1")["new"]
+
+
+def t_box_event_taken_down_is_forgotten():
+    """Not published any more: its setup, name and favourite go. Published again, it's new."""
+    a = _boxed(box_units=["Orion", "Vettel"])
+    a._box.reload(_live(), fetched=True)
+    a.box_rename("e1", "Mine")
+    a.box_fav("e1", True)
+    a.box_sort("mine")
+    less = _live()
+    del less["events"]["e1"]
+    a._box.reload(less)                                  # a copy on this PC: nothing is forgotten
+    a._box.reload({**less, "kept": True}, fetched=True)  # nor over one that wasn't downloaded
+    a._box.reload(_live(), fetched=True)
+    e = _ev(a.box_view(), "e1")
+    assert e["name"] == "Mine" and e["fav"] and e["want"] == ["Orion"]
+    a._box.reload(less, fetched=True)
+    saved = web_models.Settings(DATA / "ui_settings.json")
+    assert "e1" not in saved["box_events"] and "e1" not in saved["box_look"] and "e1" not in saved["box_mine"]
+    assert "a1" in saved["box_events"] and "gen1" in saved["box_events"]
+    a._box.reload(_live(), fetched=True)
+    e = _ev(a.box_view(), "e1")
+    assert e["new"] and e["name"] == "One" and not e["fav"] and not e["on"]
+    assert a._box.day_text().endswith(" · 1 new event not set up"), a._box.day_text()
+    a.box_hide("e1", True)
+    assert "new" not in a._box.day_text()
 
 
 def t_box_carries_the_old_switches_over():
@@ -554,9 +573,90 @@ def t_box_carries_the_old_switches_over():
     assert b._box.setup("a1")["want"] == [] and b._s["box_carried"] is True
 
 
+def t_genesis_by_chapter():
+    a = _boxed()
+    g = lambda v: _ev(v, "genesis")  # noqa: E731
+    ch = lambda v, k: next(c for c in g(v)["chapters"] if c["eid"] == k)  # noqa: E731
+    v = a.box_view()
+    assert len(g(v)["chapters"]) == 19 and not g(v)["on"] and not g(v)["new"]
+    assert ch(v, "gen16")["name"].startswith("Chapter 8, Part 2:") and len(ch(v, "gen16")["stages"]) == 5
+    v = a.box_want("gen4", "Nyx", True)   # only that chapter
+    u = next(u for u in ch(v, "gen4")["units"] if u["unit"] == "Nyx")
+    assert (u["events"], u["wanted_in"], u["word"]) == (3, 1, "chapter") and g(v)["on"] and g(v)["want"] == ["Nyx"]
+    v = a.box_want_everywhere("Nyx", True)
+    assert a._box.genesis_stages() == ["3-4", "4-2", "5-4"], a._box.genesis_stages()
+    v = a.box_event("gen4", False)
+    assert g(v)["farmed"] and not ch(v, "gen4")["farmed"] and a._box.genesis_stages() == ["3-4", "5-4"]
+    v = a.box_event("genesis", False)      # all of it off: the chapters keep their ticks
+    assert not g(v)["on"] and ch(v, "gen3")["on"] and not ch(v, "gen3")["farmed"] and v["left"] == 0
+    v = a.box_want("gen7", "Eulalia", True)
+    assert not g(v)["on"]                  # it was switched off with others ticked
+    v = a.box_event("genesis", True)
+    assert v["left"] == 7 and not ch(v, "gen4")["on"]
+    for k in ("gen3", "gen5", "gen7"):
+        a.box_event(k, False)
+    a.box_event("genesis", False)
+    assert g(a.box_want("gen1", "Yna Ku", True))["on"]   # the first one ticked: it comes on
+    assert not a._box.look("gen1")["fav"] and not a.box_fav("gen1", True) is None and not a._box.look("gen1")["fav"]
+
+
+def t_genesis_carried_over_by_chapter():
+    """Each chapter follows its own units' old switches, from 3.0.1 and from the 3.1 test version."""
+    old = dict(genesis_units=["Yna Ku", "Helene", "Ignacio", "Nimul", "Ouroboros Legacy"], box_retreat=True,
+               retreat_off={"hard": ["Yna Ku", "Helene", "Ouroboros Legacy"]})
+    test = {"genesis": {"on": False, "want": old["genesis_units"], "ex": False, "way": "retreat",
+                        "pick": {"genesis|16-3": False}}}
+    for more in ({}, {"box_carried": True, "box_events": test}):
+        a = _boxed(**old, **more)
+        way = {k: a._box.setup(k)["way"] for k in ("gen1", "gen13", "gen16", "gen19")}
+        assert way == {"gen1": "farm", "gen13": "retreat", "gen16": "farm", "gen19": "farm"}, way
+        assert set(a._box.retreat_in("genesis")) == {f"13-{n}" for n in range(1, 6)}
+        assert not any(a._box.is_new(c) for c in a._box.chapters)
+        assert a._box.farmed("genesis") is not bool(more) and "genesis" not in a._s["box_events"]
+        assert ("genesis|16-3" in a._box.keys("gen16")) is not bool(more)
+    a = _boxed(genesis_units=["Yna Ku"], genesis_counts={"Yna Ku": 4})   # of its stages in all chapters
+    assert a._box.genesis_stages() == ["1-1", "1-3", "2-2", "2-4"], a._box.genesis_stages()
+    a = _boxed(genesis_units=["Yna Ku"], genesis_solo=True, box_off=["genesis"])
+    assert a._box.setup("gen1")["way"] == "leave" and a._box.setup("gen1")["on"] and a._box.jobs() == []
+
+
+def t_box_open_events_first():
+    import box_farm
+    a = _boxed(_live(a2={"name": "Three", "list": "archive", "main": ["Mira"], "quests": [_quest("D", "Mira")]}))
+    for e, u in (("e1", "Orion"), ("a1", "Vettel"), ("a2", "Mira")):
+        a.box_want(e, u, True)
+    o, ran = box_farm.ArchiveOpens(), []
+    o.unlocked("a2", False)
+    o.shut("a1", "used")
+    v = a.box_view()
+    assert _ev(v, "a2")["state"].startswith("open until ") and _ev(v, "a1")["state"] == "no unlock left today"
+    assert (_ev(v, "a1")["line"], _ev(v, "a2")["line"]) == (1, 0)
+    assert v["unlocks"] == {"free": 1, "free_most": 3, "spent": 0, "most": 0, "left": 2}, v["unlocks"]
+
+    class Farm:
+        leaves_used, mini_used = 0, 0
+
+        def __init__(self, **kw):
+            self.mapper = type("M", (), {})()
+
+        def read_archive(self):
+            raise RuntimeError("no list")
+
+        def run(self, units, **kw):
+            ran.append(units[0])
+            return "Finished."
+    real, box_farm.BoxFarm = box_farm.BoxFarm, Farm
+    try:
+        assert a._box_work(a._runner) == "Finished."
+    finally:
+        box_farm.BoxFarm = real
+        box_farm.OPENS_FILE.unlink()
+    assert ran[0] == "Mira" and ran[1:] == [j[2][0] for j in a._box.jobs() if j[1] != "a2"], ran
+
+
 def t_box_odd_settings_do_no_harm():
     for bad in (None, 3, "x", [1], {"e1": 5}, {"e1": {"want": 3, "pick": 7, "way": "x", "unlock": "y"}}):
-        a = _boxed(box_carried=True, box_events=bad, box_look=bad, box_gone=bad, box_mine=bad, box_sort=bad,
+        a = _boxed(box_carried=True, box_genesis=bad, archive_access=bad, box_events=bad, box_look=bad, box_gone=bad, box_mine=bad, box_sort=bad,
                    box_teams=bad, parties=bad)
         assert a.box_view()["left"] == 0 and a._box.jobs() == [], bad
         assert _ev(a.box_want("e1", "Orion", True), "e1")["on"], bad
@@ -574,17 +674,22 @@ def t_box_run_does_what_the_page_says():
     a.box_want("a1", "Vettel", True)
     a.box_unlock("a1", False)
     a.set("retreat_most", "7")
-    gen = next(s for s in a._box.plan("genesis") if len(s["units"]) > 1)
-    unit = gen["units"][0]
-    a.box_want("genesis", unit, True)
-    a.box_stage("genesis", gen["key"], False)
-    made, real, pong = [], (box_farm.BoxFarm, genesis_farm.GenesisFarm), gamewin.mod_status
+    a.box_want("gen16", "Helene", True)     # shares every stage with Shahel
+    a.box_way("gen16", "retreat")
+    a.box_want("gen3", "Mira", True)
+    a.box_want("gen13", "Nimul", True)      # shares with Bianca, farmed as they are
+    a.box_stage("gen16", "genesis|16-2", False)
+    a.set("archive_access", "2")
+    made, read, real, pong = [], [], (box_farm.BoxFarm, genesis_farm.GenesisFarm), gamewin.mod_status
 
     class Farm:
         leaves_used, mini_used = 0, 0
 
         def __init__(self, **kw):
             self.mapper, self.kw = type("M", (), {})(), kw
+
+        def read_archive(self):
+            read.append(sorted(self.kw["data"]["events"]))
 
         def run(self, units, **kw):
             made.append((units, kw, self.kw["retreat"], self.kw["retreat_most"],
@@ -596,14 +701,18 @@ def t_box_run_does_what_the_page_says():
         for version, waits in (("1.3.6", {"Orion"}), ("1.3.5", None)):
             made.clear()
             a._box.reload(_live())
-            keys, gkeys = a._box.keys("e1"), {k.split("|")[1] for k in a._box.keys("genesis")}
+            keys = a._box.keys("e1")
+            gkeys = ["3-3"] + [f"13-{n}" for n in range(1, 6)] + ["16-1", "16-3", "16-4", "16-5"]
             order = [j[1] for j in a._box.jobs()]
             gamewin.mod_status = lambda: f"pong {version} 1x1"
             assert a._box_work(a._runner) == "Finished."
             got = dict(zip(order, made))
             assert got["e1"] == (["Orion"], {"ex": {"e1"}, "own": {"e1": keys}}, waits, 7, False), got["e1"]
             assert len(keys) == 3 and got["a1"][2] is None and got["a1"][4] is False
-            assert got[None][:3] == ([unit], {"own": gkeys}, None) and gen["short"] not in gkeys, got[None]
+            units, own, back = got[None][:3]
+            assert sorted(units) == ["Helene", "Mira", "Nimul"] and own == {"own": gkeys}, got[None]
+            assert back == (waits and {f"16-{n}": {"Helene"} for n in range(1, 6)}), back
+            assert read.pop() == ["a1"]
     finally:
         box_farm.BoxFarm, genesis_farm.GenesisFarm = real
         gamewin.mod_status = pong
@@ -617,6 +726,11 @@ def t_genesis_farm_takes_exact_stages():
     f = genesis_farm.GenesisFarm(mode="hard", log=lambda t, *_: said.append(t))
     f.mind_reset = lambda: (_ for _ in ()).throw(genesis_farm.Stop())
     assert f.run([], own=set(stages)) == "Stopped."
+    f.run([], own=["1-1", "16-3", "3-3"])   # a list: farmed in its order
+    assert any(t.endswith("1-1, 16-3, 3-3") for t in said), said
+    f = genesis_farm.GenesisFarm(mode="hard", retreat={"16-1": {"Helene"}, "1-5": {"Yna Ku"}})
+    both = ["Helene", "Shahel"]
+    assert f.wants(both, stage="16-1") == {"Helene"} and f.wants(both, stage="13-1") == set()
     assert any("your own stages" in t and "2 Hard stages" in t for t in said), said
 
 
@@ -631,7 +745,7 @@ def t_box_not_while_running():
 
 
 def t_box_parties_and_shards():
-    """2.2: one party for every box stage, 2.7: an event's or a stage's own; today's shards."""
+    """One party for every box stage, and maybe another for Genesis Hard; today's shards."""
     import shard_day
     a = _boxed()
     key = a._box.plan("e1")[0]["key"]
@@ -639,17 +753,14 @@ def t_box_parties_and_shards():
     v = a.box_view()
     assert v["party"] == "Keep current" and v["parties"] == ["Keep current", "General", "Boss"]
     a.box_party("General")
-    a.box_team("e1", "Boss")
-    e = _ev(a.box_team(key, "Team 4"), "e1")
-    assert e["party"] == "Boss" and [s["party"] for s in e["stages"]] == ["Team 4", "", ""]
+    a.box_genesis_party("VCR")
     pf = a._box.party_for
-    assert (pf(key), pf("e1|x"), pf("a1|x")) == ("Team 4", "Boss", "General")
-    a.box_team("e1", "")
+    assert (pf(key), pf("a1|x"), pf("genesis|19-1")) == ("General", "General", "VCR")
+    assert _ev(a.box_view(), "genesis")["party"] == "VCR"
+    a._s["box_teams"] = {"e1": "Boss", key: "Boss"}   # 3.0's teams of an event and a stage: gone
+    assert pf(key) == "General" and pf("genesis|19-1") == "General"
     a.box_party("Keep current")
     assert pf("e1|x") == "Keep current" and a._s.get("box_party") is None
-    a.box_team("genesis", "VCR")
-    assert pf("genesis|19-1") == "VCR"
-    a.box_team("genesis", "")
     assert a.box_shards()["sources"] == [] and a.box_view()["shards_today"] == 0
     shard_day.add("A Roar", {"Orion": 3, "Langhao": 2})
     shard_day.add("A Roar", {"Orion": 3})
@@ -826,23 +937,22 @@ def t_customize_edits():
     a.script_delete("T")
 
 
-def t_dev_archive_spend():
-    """2.6.2: spending owned Archive Accesses is off by default, needs the Dev page, 1 a day."""
+def t_archive_access_a_day():
+    """Archive Access to spend a day: 0 for everyone; the PC with 3.0's Dev switch on keeps its limit."""
     import live_data
     a = fresh()
-    v = a.dev_view()
-    assert not v["archive_spend"] and v["archive_spend_max"] == 1 and v["archive_spent"] == 0
-    assert a._archive_spend() is None
-    a.set("archive_spend", True)
+    most = lambda: a.box_view()["unlocks"]["most"]  # noqa: E731
+    assert most() == 0 and a._archive_spend() is None and "archive_spend" not in a.dev_view()
+    a._s.update({"archive_spend": True, "archive_spend_max": 4})
+    assert most() == 0   # no Dev page here
     had = live_data.DEV_FILE.exists()
     try:
         live_data.DEV_FILE.write_text("{}", encoding="utf-8")
-        assert a._archive_spend().most == 1
-        for typed, kept in (("3", 3), ("0", 0), ("-4", 0), ("500", 99), ("", 1), ("x", 1)):
-            a.set("archive_spend_max", typed)
-            assert a._archive_spend().most == a.dev_view()["archive_spend_max"] == kept, typed
+        assert a._archive_spend().most == most() == 4
+        for typed, kept in (("3", 3), ("0", 0), ("-4", 0), ("500", 99), ("", 0), ("x", 0)):
+            a.set("archive_access", typed)
+            assert most() == kept and (a._archive_spend().most if kept else a._archive_spend() is None), typed
         live_data.DEV_FILE.unlink()
-        assert a._archive_spend() is None   # no Dev page to turn it off on: never spent
     finally:
         if had:
             live_data.DEV_FILE.write_text("{}", encoding="utf-8")

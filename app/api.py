@@ -1502,8 +1502,10 @@ class Api(EditorMixin, DevMixin):
         """Every ticked box event and Genesis Hard, in the list's order, each as it's set up."""
         box = self._box   # what each event is set up for is read now: a check for new events can
         jobs = [(kind, eid or "genesis", units, box.name(eid or "genesis"), box.who(eid or "genesis"),
-                 box.keys(eid or "genesis"), box.retreat_in(eid or "genesis"), box.unlocks(eid or "genesis"))
+                 box.keys(eid) if eid else box.genesis_stages(), box.retreat_in(eid or "genesis"),
+                 bool(eid) and box.unlocks(eid))
                 for kind, eid, units in box.jobs()]   # come in while it runs
+        archive = [eid for _k, eid, _u in box.jobs() if eid and box.kind(eid) == "archive" and box.left_in(eid)]
         if not jobs:
             return "Nothing ticked on Box events."
         live = box.live
@@ -1524,10 +1526,22 @@ class Api(EditorMixin, DevMixin):
         extra = dict(play=play, party=self._box.party_for, on_parties=self._got_parties,
                      retreat_most=self._s.get("retreat_most"))
         known = [p for p in self._s.get("parties") or [] if isinstance(p, str)]
+        opens = box_farm.ArchiveOpens()
+        if archive:
+            data = {"format": 1, "events": {e: live["events"][e] for e in archive}}
+            try:
+                box_farm.BoxFarm(data=data, counter=box_farm.DayCounter(), opens=opens, **common).read_archive()
+            except genesis_farm.Stop:
+                return "Stopped."
+            except RuntimeError as e:   # it still knows when it unlocked what
+                r.log(f"The Event Archives couldn't be read ({e}) - going on without it", "warn")
+            # still open: farmed before they close, the rest in the list's order
+            first = [e for e in opens.first(archive) if opens.is_open(e)]
+            jobs.sort(key=lambda j: first.index(j[1]) if j[1] in first else len(first))
+            if first:
+                r.log("Still open, so farmed first: " + ", ".join(box.name(e) for e in first), "info")
         if play or retreat:
-            r.log("Playing on auto: " + self._box.party_text()
-                  + (", except the events and stages with a team of their own"
-                     if self._box.teams() else ""), "info")
+            r.log("Playing on auto: " + self._box.party_text(), "info")
         mini = 0
         for kind, eid, units, title, who, keys, wait_for, unlock in jobs:
             if r.stop.is_set():
@@ -1540,7 +1554,7 @@ class Api(EditorMixin, DevMixin):
                 if kind == "box":
                     data = {"format": 1, "events": {eid: live["events"][eid]}}
                     f = box_farm.BoxFarm(data=data, counter=box_farm.DayCounter(),
-                                         retreat=wait_for, **extra, **common)
+                                         retreat=wait_for, opens=opens, **extra, **common)
                     f.leaves_used, f.mini_used, f.parties_known = used, mini, known
                     f.party_memo = memo
                     f.mapper.free_unlock = unlock
@@ -1551,7 +1565,7 @@ class Api(EditorMixin, DevMixin):
                                                  record=True, retreat=wait_for, **extra, **common)
                     f.leaves_used, f.mini_used, f.parties_known = used, mini, known
                     f.party_memo = memo
-                    reason = f.run(units, own={k.split("|", 1)[1] for k in keys})
+                    reason = f.run(units, own=keys)
             except RuntimeError as e:
                 failed.append(title)
                 r.log(f"{title}: given up ({e}) - going on with the next one", "warn")
@@ -2019,11 +2033,11 @@ class Api(EditorMixin, DevMixin):
         return self.box_view()
 
     def box_want(self, eid, unit, on):
-        """Tick a unit in one event ("genesis": Genesis Hard)."""
+        """Tick a unit in one event ("gen16": a Genesis chapter)."""
         return self._box_do(self._box.want, str(eid), str(unit), bool(on))
 
     def box_want_everywhere(self, unit, on):
-        """Tick a unit in every event it drops in."""
+        """Tick a unit in every event and Genesis chapter it drops in."""
         return self._box_do(self._box.want_everywhere, str(unit), bool(on))
 
     def box_want_all(self, eid, on):
@@ -2069,9 +2083,6 @@ class Api(EditorMixin, DevMixin):
         self._box.rename(str(eid), name)
         return self.box_view()
 
-    def box_remove(self, eid):
-        return self._box_do(self._box.remove, str(eid))
-
     def box_pic_size(self, size):
         """2.8: the unit tiles' pictures: "big", "small" or "off"."""
         self._s["box_pics"] = size if size in ("big", "small", "off") else "big"
@@ -2101,16 +2112,12 @@ class Api(EditorMixin, DevMixin):
                 "pics": {c: file_url(live_data.PORTRAITS / f"{c}.png", 92)
                          for c in {u["pic"] for x in out for u in x["units"] if u["pic"]}}}
 
-    def box_team(self, key, name):
-        """2.7: the party for one stage (its key) or a whole event (its id); "" = as the rest."""
-        if not self._runner.busy():
-            self._box.set_team(key, name)
-        return self.box_view()
+    def box_genesis_party(self, name):
+        """Genesis Hard's own party; "" = the one for every event."""
+        return self._box_do(self._box.set_genesis_party, name)
 
     def box_refresh(self):
-        """Check for new events; the ones taken off the list come back too."""
-        if not self._runner.busy():
-            self._box.bring_back()
+        """Check for new events."""
         try:
             data = live_data.fetch()
             self._box.reload(data, fetched=True)
@@ -2291,11 +2298,9 @@ class Api(EditorMixin, DevMixin):
                 "count": view["ticked_cost"]}
 
     def _archive_spend(self):
-        """The Dev page's "spend owned Archive Accesses" switch for the box farm, or None (off; the
-        default, and always on a PC without the Dev page)."""
-        if not self._s.flag("archive_spend") or not live_data.DEV_FILE.exists():
-            return None
-        return box_farm.ArchiveSpend(self._s.get("archive_spend_max", 1))
+        """"Archive Access to spend a day" for the box farm, or None (0, the default: never)."""
+        most = box_farm.archive_access(self._s)
+        return box_farm.ArchiveSpend(most) if most else None
 
     # ----- small pages -----
     def settings_view(self):
@@ -2319,7 +2324,7 @@ class Api(EditorMixin, DevMixin):
                 "messages": self._runner.messages()}
 
     SETTABLE = {"threshold", "on_top", "notify_done", "check_updates", "finish_home", "engine", "share_stats",
-                "skip_merc", "act_switch", "archive_spend", "archive_spend_max",
+                "skip_merc", "act_switch", "archive_access",
                 "box_play", "retreat_most", "shop_buy", "leaf_per", "leaf_most", "leaf_floor",
                 "leaf_item", "keep_auto", "picture_after",
                 "key_pause", "key_stop"}
@@ -2344,11 +2349,11 @@ class Api(EditorMixin, DevMixin):
                 value = None
             if key == "leaf_per":
                 value = value or genesis_farm.AP_PCS
-        elif key == "archive_spend_max":
+        elif key == "archive_access":
             try:
                 value = max(0, min(box_farm.SPEND_MAX, int(value)))
             except (TypeError, ValueError):
-                value = 1
+                value = 0
         elif key == "retreat_most":
             value = box_retreat.most(value)
         elif key == "picture_after":

@@ -1,13 +1,17 @@
-"""The Box events page's state: every box event and Genesis Hard set up on its own (3.1).
+"""The Box events page's state: every box event and Genesis chapter set up on its own (3.1).
 
-For each event: the units wanted from it, what to do with stages that also drop other units (farm
-them, leave them out, or retreat until a wanted unit drops), its EX stages, single stages ticked or
-unticked by hand, a team, and whether it may use one of the day's free archive unlocks. The list's
+For each: the units wanted from it, what to do with stages that also drop other units (farm them,
+leave them out, or retreat until a wanted unit drops), its EX stages, single stages ticked or
+unticked by hand, and whether it may be unlocked when it's locked in the Event Archives. The list's
 order is the order they're farmed in: favourites first, hidden events not at all.
 
-Kept in ui_settings.json: "box_events" {event id: setup}, "box_look" {event id: own name, favourite,
-hidden}, "box_sort" / "box_mine" (the order), "box_gone" (events taken off the list). An event
-without a setup is new: it isn't farmed until the player sets it up.
+Genesis Hard is one entry of the list ("genesis") holding a "place" per chapter part ("gen1" to
+"gen19"), each set up like an event; they're farmed together, in story order. An event is a place too.
+
+Kept in ui_settings.json: "box_events" {place: setup}, "box_genesis" (Genesis Hard's own tick),
+"box_look" {event id: own name, favourite, hidden}, "box_sort" / "box_mine" (the order), "box_teams"
+{"genesis": party}. A place without a setup is new: it isn't farmed until the player sets it up. An
+event that isn't published any more loses its setup: published again, it's new.
 """
 import json
 import re
@@ -70,6 +74,7 @@ class Box:
     def reload(self, live=None, fetched=False):
         """fetched: these are the events published right now, not a file on this PC."""
         self.live = live if live is not None else live_data.load()
+        fetched = fetched and not self.live.get("kept")   # nothing is forgotten over an old copy
         self.pics = live_data.portraits(self.live)
         try:
             self.gdata = genesis_farm.load_data("hard")      # {unit: {"stages": [...]}}
@@ -87,8 +92,13 @@ class Box:
                                   key=lambda kv: -int(kv[0][2:])))   # newest chapter first
         self._stages = {eid: self._event_stages(eid, ev)
                         for eid, ev in self.live.get("events", {}).items()}
-        if self.gdata:
-            self._stages[GENESIS] = self._genesis_stages()
+        self.chapters = {}   # {"gen16": its name}, in story order
+        found = {}
+        for st in genesis_farm.plan(self.gdata, list(self.gdata)):
+            found.setdefault((st["chapter"], st["chapter_name"]), []).append(st)
+        for (n, name), stages in sorted(found.items()):
+            self.chapters[f"gen{n}"] = chapter_title(name)
+            self._stages[f"gen{n}"] = self._chapter_stages(stages)
         self.in_events = {}   # {unit: the events it drops in}
         for eid, stages in self._stages.items():
             for u in {u for st in stages for u in st["units"]}:
@@ -110,19 +120,22 @@ class Box:
                 s["short"] = s["title"]
         return out
 
-    def _genesis_stages(self):
+    def _chapter_stages(self, stages):
         owners = genesis_farm.shared_owners(self.gdata)
         order = {u: k for k, u in enumerate(self.gdata)}
         return [{"key": f"genesis|{st['stage']}", "title": f"{st['stage']} · {chapter_title(st['chapter_name'])}",
                  "short": st["stage"], "tab": "Hard", "ap": None, "max": genesis_farm.SKIPS, "ex": False,
                  "units": sorted(owners[st["stage"]], key=order.get)}
-                for st in genesis_farm.plan(self.gdata, list(self.gdata))]
+                for st in stages]
 
-    # ---------- the setup of one event ----------
+    # ---------- the setup of one place ----------
     def events(self):
-        """Every event on the list (and "genesis"), in the live file's order."""
-        gone = set(_names(self.s.get("box_gone")))
-        return [e for e in self._stages if e not in gone]
+        """Every entry of the list: the events in the live file's order, and "genesis"."""
+        return [e for e in self._stages if e not in self.chapters] + [GENESIS] * bool(self.chapters)
+
+    def places(self, eid):
+        """What an entry of the list is set up as: itself, or Genesis Hard's chapters."""
+        return list(self.chapters) if eid == GENESIS else [eid]
 
     def units_of(self, eid):
         """The event's units: its main units first, then as its stages drop them."""
@@ -131,7 +144,7 @@ class Box:
         return sorted(seen, key=lambda u: u not in mains)
 
     def mains(self, eid):
-        return set() if eid == GENESIS else set(live_data.main_units(self.live["events"][eid]))
+        return set() if self.kind(eid) == GENESIS else set(live_data.main_units(self.live["events"][eid]))
 
     def is_new(self, eid):
         return eid not in _dict(self.s.get("box_events"))
@@ -174,11 +187,23 @@ class Box:
         return out
 
     def keys(self, eid):
-        """The stage keys a run farms in this event."""
+        """The stage keys a run farms in this event (or chapter; "genesis": its ticked chapters)."""
+        if eid == GENESIS:
+            return {k for ch in self.chapters if self.setup(ch)["on"] for k in self.keys(ch)}
         return {st["key"] for st in self.plan(eid) if st["on"]}
 
+    def genesis_stages(self):
+        """The Genesis stages a run farms ("16-1"), in story order."""
+        return [st["short"] for ch in self.chapters if self.setup(ch)["on"]
+                for st in self.plan(ch) if st["on"]]
+
     def retreat_in(self, eid):
-        """The units a retreat waits for in this event, or None: it doesn't retreat there."""
+        """The units a retreat waits for in this event, or None: it doesn't retreat there.
+        For "genesis": {stage: its chapter's units}, as each chapter has its own setup."""
+        if eid == GENESIS:
+            return {st["short"]: back for ch in self.chapters if self.setup(ch)["on"]
+                    for back in [self.retreat_in(ch)] if back
+                    for st in self._stages[ch]} or None
         d = self.setup(eid)
         if d["way"] != "retreat" or not any(
                 st["on"] and box_retreat.wanted(st["units"], d["want"]) for st in self.plan(eid, d)):
@@ -186,25 +211,38 @@ class Box:
         return set(d["want"])
 
     def unlocks(self, eid):
-        """Whether the event may use one of the day's free unlocks when it's locked."""
-        return self.kind(eid) == "archive" and bool(self.setup(eid)["unlock"])
+        """Whether the event may be unlocked when it's locked in the archive. Never chosen (it
+        was set up before it moved there): if a main unit of it is wanted."""
+        if self.kind(eid) != "archive":
+            return False
+        d = self.setup(eid)
+        if d["unlock"] is None:
+            return self.s.flag("archive_unlock", True) and bool(self.mains(eid) & set(d["want"]))
+        return d["unlock"]
 
     # ---------- changing it ----------
     def want(self, eid, unit, on, here=True):
-        """Tick a unit in one event. here: ticked on the event's own page, which also lets it use a
-        free unlock unless the player chose; ticked for every event at once, only an event whose
-        main unit it is does (so Eins doesn't spend the day's 3 on Acht's and Zehn's events)."""
+        """Tick a unit in one place. here: ticked on the event's own page, which also lets it
+        be unlocked unless the player chose; ticked for every event at once, only an event whose
+        main unit it is does (so Eins doesn't spend the day's unlocks on Acht's and Zehn's)."""
         if unit not in self.units_of(eid):
             return
         d = self.setup(eid)
         had = bool(d["want"] or d["ex"])
         d["want"] = [u for u in d["want"] if u != unit] + ([unit] if on else [])
         if on:
-            d["on"] = True
+            self._wake(eid, d)
             self._first_unlock(eid, d, here or unit in self.mains(eid))
         elif had and not d["want"] and not d["ex"]:
             d["on"] = False
         self._put(eid, d)
+
+    def _wake(self, eid, d):
+        """Something was ticked in it: it's farmed. Genesis Hard, switched off in the list, comes on
+        with its first chapter - not when others are ticked, which the player switched off with it."""
+        if eid in self.chapters and not d["on"] and not any(self.setup(c)["on"] for c in self.chapters):
+            self.s["box_genesis"] = True
+        d["on"] = True
 
     def _first_unlock(self, eid, d, wanted):
         if d["unlock"] is None and wanted and self.kind(eid) == "archive":
@@ -212,16 +250,16 @@ class Box:
 
     def want_everywhere(self, unit, on):
         for eid in self.in_events.get(unit, ()):
-            if eid in self.events():
-                self.want(eid, unit, on, here=False)
+            self.want(eid, unit, on, here=False)
 
     def want_all(self, eid, on):
         """Every unit of the event, or none."""
         if eid in self._stages:
             d = self.setup(eid)
             d["want"] = self.units_of(eid) if on else []
-            d["on"] = bool(on) or (d["on"] and d["ex"])
+            d["on"] = d["on"] and d["ex"] if not on else d["on"]
             if on:
+                self._wake(eid, d)
                 self._first_unlock(eid, d, True)
             self._put(eid, d)
 
@@ -243,9 +281,17 @@ class Box:
             self._put(eid, {**self.setup(eid), "unlock": bool(on)})
 
     def tick_event(self, eid, on):
-        """The event's tick in the list. One with nothing to farm can't be ticked."""
-        if eid in self._stages and (not on or self.keys(eid)):
-            self._put(eid, {**self.setup(eid), "on": bool(on)})
+        """The tick in the list. One with nothing to farm can't be ticked. Genesis Hard's switches
+        all of it off and on, its chapters' own ticks stay."""
+        if eid == GENESIS:
+            if not on or self.keys(eid):
+                self.s["box_genesis"] = bool(on)
+                self.s.save()
+        elif eid in self._stages and (not on or self.keys(eid)):
+            d = self.setup(eid)
+            if on:
+                self._wake(eid, d)
+            self._put(eid, {**d, "on": bool(on)})
 
     def tick_stage(self, eid, key, on):
         """One stage by hand, whatever its units say."""
@@ -257,7 +303,7 @@ class Box:
         if bool(on) != st["auto"]:
             d["pick"][key] = bool(on)
         if on:
-            d["on"] = True
+            self._wake(eid, d)
             self._first_unlock(eid, d, True)
         self._put(eid, d)
 
@@ -270,10 +316,10 @@ class Box:
 
     # ---------- the list: names, favourites, order ----------
     def kind(self, eid):
-        return GENESIS if eid == GENESIS else live_data.event_kind(self.live["events"][eid])
+        return GENESIS if eid == GENESIS or eid in self.chapters else live_data.event_kind(self.live["events"][eid])
 
     def game_name(self, eid):
-        return "Genesis Hard" if eid == GENESIS else self.live["events"][eid].get("name") or eid
+        return "Genesis Hard" if eid == GENESIS else self.chapters.get(eid) or self.live["events"][eid].get("name") or eid
 
     def look(self, eid):
         d = _dict(_dict(self.s.get("box_look")).get(eid))
@@ -282,7 +328,7 @@ class Box:
                 "hide": bool(d.get("hide"))}
 
     def set_look(self, eid, **kw):
-        if eid not in self._stages:
+        if eid not in self.events():
             return
         d = {k: v for k, v in {**self.look(eid), **kw}.items() if v}
         cur = {k: v for k, v in _dict(self.s.get("box_look")).items() if k != eid}
@@ -291,26 +337,22 @@ class Box:
 
     def rename(self, eid, name):
         name = " ".join(str(name or "").split())[:60]
-        if eid in self._stages:
+        if eid in self.events():
             self.set_look(eid, name="" if name == self.game_name(eid) else name)
 
     def name(self, eid):
         return self.look(eid)["name"] or self.game_name(eid)
 
-    def remove(self, eid):
-        """Off the list, its setup forgotten. Genesis stays: it isn't an event that ends."""
-        if eid in self.live.get("events", {}):
-            for key in ("box_events", "box_look"):
-                self.s[key] = {k: v for k, v in _dict(self.s.get(key)).items() if k != eid}
-            self.s["box_gone"] = [e for e in _names(self.s.get("box_gone")) if e != eid] + [eid]
-            self.s.save()
-
-    def bring_back(self):
-        """"Check for new events": the events taken off the list that are still live come back, as
-        new ones."""
-        if self.s.get("box_gone"):
-            self.s["box_gone"] = []
-            self.s.save()
+    def _forget_ended(self):
+        """An event that's no longer published loses its setup, name, favourite and place in the
+        order: published again it's a new one."""
+        ids = set(self._stages) | {GENESIS}
+        for key in ("box_events", "box_look"):
+            cur = _dict(self.s.get(key))
+            if set(cur) - ids:
+                self.s[key] = {k: v for k, v in cur.items() if k in ids}
+        if set(_names(self.s.get("box_mine"))) - ids:
+            self.s["box_mine"] = [e for e in _names(self.s.get("box_mine")) if e in ids]
 
     def sort(self):
         s = self.s.get("box_sort")
@@ -332,9 +374,7 @@ class Box:
         """The events in the order they're farmed: the picked order, favourites first."""
         ids, sort = self.dev_order(), self.sort()
         if sort == "left":
-            c = box_farm.DayCounter()
-            left = {e: sum(st["on"] and c.left(st["key"], st["max"]) > 0 for st in self.plan(e))
-                    if self.farmed(e) else 0 for e in ids}
+            left = {e: self.left_in(e) for e in ids}
             ids.sort(key=lambda e: -left[e])
         elif sort == "name":
             ids.sort(key=lambda e: self.name(e).lower())
@@ -355,30 +395,62 @@ class Box:
 
     # ---------- the run ----------
     def farmed(self, eid):
+        """Whether a run does it: ticked, not hidden, and a chapter only with Genesis Hard on."""
+        if eid in self.chapters:
+            return self.setup(eid)["on"] and self.genesis_on() and not self.look(GENESIS)["hide"]
+        if eid == GENESIS:
+            return any(self.farmed(ch) and self.keys(ch) for ch in self.chapters)
         return self.setup(eid)["on"] and not self.look(eid)["hide"]
+
+    def genesis_on(self):
+        return self.s.flag("box_genesis", True)
+
+    def left_in(self, eid, counter=None):
+        """How many of its stages a run would still do today."""
+        c = counter or box_farm.DayCounter()
+        return sum(st["on"] and c.left(st["key"], st["max"]) > 0
+                   for p in self.places(eid) if self.farmed(p) for st in self.plan(p))
+
+    def wanted(self, eid):
+        """The units a run farms it for."""
+        if eid != GENESIS:
+            return self.setup(eid)["want"]
+        return list(dict.fromkeys(u for ch in self.chapters if self.setup(ch)["on"]
+                                  for u in self.setup(ch)["want"]))
 
     def who(self, eid):
         """What the event is farmed for, in words."""
-        d = self.setup(eid)
-        return d["want"] + (["EX stages"] if d["ex"] else []) or ["your own stages"]
+        ex = eid != GENESIS and self.setup(eid)["ex"]
+        return self.wanted(eid) + (["EX stages"] if ex else []) or ["your own stages"]
 
     def jobs(self):
         """[(kind, event id or None, wanted units)] in the order they're farmed."""
-        return [("genesis" if e == GENESIS else "box", None if e == GENESIS else e, self.setup(e)["want"])
+        return [("genesis" if e == GENESIS else "box", None if e == GENESIS else e, self.wanted(e))
                 for e in self.order() if self.farmed(e) and self.keys(e)]
+
+    def new_text(self):
+        """"1 new event not set up", or ""."""
+        out = []
+        for n, w in ((sum(self.is_new(e) and not self.look(e)["hide"]
+                          for e in self.events() if e != GENESIS), "event"),
+                     (0 if self.look(GENESIS)["hide"] else sum(map(self.is_new, self.chapters)),
+                      "Genesis chapter")):
+            if n:
+                out.append(f"{n} new {w}{'s' * (n != 1)}")
+        return f"{' and '.join(out)} not set up" if out else ""
 
     def day_text(self):
         """My Day's line about it."""
-        jobs = [eid or GENESIS for _k, eid, _u in self.jobs()]
+        jobs, new = [eid or GENESIS for _k, eid, _u in self.jobs()], self.new_text()
         if not jobs:
-            return "nothing ticked"
+            return "nothing ticked" + (f" · {new}" if new else "")
         n, back = sum(len(self.keys(e)) for e in jobs), sum(bool(self.retreat_in(e)) for e in jobs)
         plural = lambda k, w: f"{k} {w}{'s' * (k != 1)}"  # noqa: E731
         return (f"{plural(n, 'stage')} in {plural(len(jobs), 'event')}"
                 + (" · played on auto" if self.s.flag("box_play") else "")
-                + (f" · retreats in {back}" if back else ""))
+                + (f" · retreats in {back}" if back else "") + (f" · {new}" if new else ""))
 
-    # the party played with on auto (2.2): one for every event, unless an event or a stage has its own
+    # the party played with on auto (2.2): one for every event, and maybe another for Genesis Hard
     def party(self):
         p = self.s.get("box_party")
         return p if isinstance(p, str) and p else "Keep current"
@@ -388,55 +460,82 @@ class Box:
         self.s.save()
 
     def party_for(self, key):
-        """The party for a stage (its day key): its own, else its event's, else the one for all."""
-        t = self.teams()
-        return t.get(key) or t.get(str(key).split("|")[0]) or self.party()
+        """The party for a stage (its day key): Genesis Hard's own if it has one, else the one for all."""
+        return str(key).startswith("genesis|") and self.genesis_party() or self.party()
 
     def party_text(self):
-        p = self.party()
-        return f"party {p}" if p != "Keep current" else "the party the game has"
+        say = lambda p: f"party {p}" if p != "Keep current" else "the party the game has"  # noqa: E731
+        own = self.genesis_party()
+        return say(self.party()) + (f", {say(own)} in Genesis" if own else "")
 
-    def teams(self):
-        return {k: v for k, v in _dict(self.s.get("box_teams")).items() if isinstance(v, str) and v}
+    def genesis_party(self):
+        p = _dict(self.s.get("box_teams")).get(GENESIS)
+        return p if isinstance(p, str) else ""
 
-    def set_team(self, key, name):
-        """The party for one stage (its key) or a whole event (its id); blank: as the rest."""
-        t = self.teams()
-        if isinstance(name, str) and name:
-            t[str(key)] = name
-        else:
-            t.pop(str(key), None)
-        self.s["box_teams"] = t
+    def set_genesis_party(self, name):
+        """Genesis Hard's own party; blank: the one for all."""
+        self.s["box_teams"] = {GENESIS: name} if isinstance(name, str) and name else {}
         self.s.save()
 
     # ---------- from the switches of 3.0.1 and before ----------
     def _carry_over(self, fetched):
-        """Once: every live event gets a setup that farms the stages the old switches farmed. The
-        file this PC starts with can be older than what's published, so an event that only comes
-        with the first download after that is carried over too, not shown as new."""
-        if self.s.get("box_carried") is True:
-            return
-        cur, did = _dict(self.s.get("box_events")), _names(self.s.get("box_carried"))
-        for eid in self._stages:
-            if eid not in cur and eid not in did:   # did: carried over, then taken off the list
-                self._put(eid, self._old_setup(eid), save=False)
-        kinds = self.s.get("box_order")
-        if "box_sort" not in self.s and live_data.good_order(kinds):   # their own order of the kinds
-            self.s["box_mine"], self.s["box_sort"] = self.dev_order(kinds), "mine"
-        self.s["box_carried"] = True if fetched else sorted({*did, *self._stages})
+        """Once: every live event and Genesis chapter gets a setup that farms the stages the old
+        switches farmed. The file this PC starts with can be older than what's published, so an event
+        that only comes with the first download after that is carried over too, not shown as new."""
+        cur = _dict(self.s.get("box_events"))
+        if GENESIS in cur:
+            self._split_genesis(cur)
+        if self.s.get("box_carried") is not True:
+            cur = _dict(self.s.get("box_events"))
+            for eid in self._stages:
+                if eid not in cur:
+                    self._put(eid, self._old_setup(eid), save=False)
+            if "box_genesis" not in self.s:
+                self.s["box_genesis"] = GENESIS not in _names(self.s.get("box_off"))
+            kinds = self.s.get("box_order")
+            if "box_sort" not in self.s and live_data.good_order(kinds):   # their own order of the kinds
+                self.s["box_mine"], self.s["box_sort"] = self.dev_order(kinds), "mine"
+            if fetched:
+                self.s["box_carried"] = True
+            self.s.save()
+        if fetched:
+            before = [self.s.get(k) for k in ("box_events", "box_look", "box_mine")]
+            self._forget_ended()
+            if before != [self.s.get(k) for k in ("box_events", "box_look", "box_mine")]:
+                self.s.save()
+
+    def _split_genesis(self, cur):
+        """A 3.1 test version had one setup for all of Genesis Hard, and one unit's old Retreat switch
+        turned it on for every unit. Its ticks go to the chapters; how a chapter's shared stages are
+        farmed comes from its own units' old switches again."""
+        d, cur = _dict(cur[GENESIS]), {k: v for k, v in cur.items() if k != GENESIS}
+        want, pick, way = _names(d.get("want")), _dict(d.get("pick")), d.get("way")
+        off = set(_names(_dict(self.s.get("retreat_off")).get("hard")))
+        for ch in self.chapters:
+            if ch in cur:
+                continue
+            mine = [u for u in want if u in self.units_of(ch)]
+            one = {"want": mine, "ex": False, "way": "farm" if way == "retreat" and mine and not set(mine) - off
+                   else way if way in WAYS else "farm",
+                   "pick": {st["key"]: bool(pick[st["key"]]) for st in self._stages[ch] if st["key"] in pick}}
+            cur[ch] = {**one, "on": False}
+            self.s["box_events"] = cur
+            cur[ch]["on"] = bool(self.keys(ch))
+        self.s["box_events"], self.s["box_genesis"] = cur, bool(d.get("on"))
         self.s.save()
 
     def _old_setup(self, eid):
-        s, gen = self.s, eid == GENESIS
+        s, gen = self.s, eid in self.chapters
         ticked = _names(s.get("genesis_units" if gen else "box_units"))
         want = [u for u in dict.fromkeys(ticked) if u in self.units_of(eid)]
         saved = _dict(s.get("genesis_counts" if gen else "box_counts"))
         counts = {u: n for u, n in saved.items() if type(n) is int and n > 0}
         ex, own = eid in _names(s.get("box_ex")), None
         if gen:
-            solo = s.flag("genesis_solo")
-            keys = lambda solo: {f"genesis|{st['stage']}" for st in  # noqa: E731
-                                 genesis_farm.plan(self.gdata, want, counts, solo)}
+            solo, here = s.flag("genesis_solo"), {st["key"] for st in self._stages[eid]}
+            known = [u for u in dict.fromkeys(ticked) if u in self.gdata]   # "Do n of m" counts over all chapters
+            keys = lambda solo: here & {f"genesis|{st['stage']}" for st in  # noqa: E731
+                                        genesis_farm.plan(self.gdata, known, counts, solo)}
         else:
             ev = self.live["events"][eid]
             solo = s.flag("box_solo") or eid in _names(s.get("box_solo_events"))
@@ -462,9 +561,11 @@ class Box:
              "on": bool(planned) and eid not in _names(s.get("box_off"))}
         d["pick"] = {st["key"]: st["key"] in planned for st in self.plan(eid, d)
                      if st["auto"] != (st["key"] in planned)}
-        if not gen and not s.flag("archive_unlock", True):
+        if gen or self.kind(eid) != "archive":
+            return d   # nothing to unlock: decided if it moves to the archive (unlocks())
+        if not s.flag("archive_unlock", True):
             d["unlock"] = False
-        elif not gen and planned:
+        elif planned:
             d["unlock"] = bool(ex or own) or not box_farm.unlock_reason(ev, here)
         return d
 
@@ -506,41 +607,64 @@ class Box:
                 return f"{stages[at[0]]['tab']} " + (f"{n[0]}–{n[-1]}" if run else ", ".join(map(str, n)))
         return f"{len(at)} stages"
 
+    def _place_view(self, eid, c, opens):
+        """An event's or a Genesis chapter's setup, units and stages."""
+        d, plan = self.setup(eid), self.plan(eid)
+        mains, pics = self.mains(eid), self.gpics if self.kind(eid) == GENESIS else self.pics
+        for st in plan:
+            st["left"], st["picked"] = c.left(st["key"], st["max"]), st["key"] in d["pick"]
+        on, farmed = [st for st in plan if st["on"]], self.farmed(eid)
+        units = []
+        for u in self.units_of(eid):
+            home = self.in_events[u]
+            chapters = sum(e in self.chapters for e in home)
+            units.append({"unit": u, "on": u in d["want"], "main": u in mains, "pic": pics.get(u),
+                          "where": self._where(u, plan), "stages": sum(u in st["units"] for st in plan),
+                          "events": len(home), "wanted_in": sum(u in self.setup(e)["want"] for e in home),
+                          "word": "chapter" if chapters == len(home) else "place" if chapters else "event"})
+        return {"eid": eid, "kind": self.kind(eid), "name": self.name(eid), "game_name": self.game_name(eid),
+                "group": KIND_NAMES[self.kind(eid)], "chapter": eid in self.chapters, "new": self.is_new(eid),
+                "on": d["on"], "farmed": farmed and bool(on), "want": d["want"], "units": units,
+                "way": d["way"], "ex": d["ex"], "ex_stages": sum(st["ex"] for st in plan), "stages": plan,
+                "picked": len(on), "todo": sum(st["left"] > 0 for st in on) if farmed else 0,
+                "retreats": bool(self.retreat_in(eid)), "unlock": self.unlocks(eid),
+                "state": "" if eid in self.chapters else opens.text(eid)}
+
+    def _genesis_view(self, c, opens):
+        """Genesis Hard's entry: its chapters, and all of them together."""
+        chs = [self._place_view(ch, c, opens) for ch in self.chapters]
+        units = {}
+        for ch in chs:
+            for u in ch["units"]:
+                units.setdefault(u["unit"], u)
+        total = lambda k: sum(ch[k] for ch in chs)  # noqa: E731
+        return {"eid": GENESIS, "kind": GENESIS, "name": self.name(GENESIS), "game_name": "Genesis Hard",
+                "group": KIND_NAMES[GENESIS], "chapter": False, "chapters": chs, "new": False,
+                "on": self.genesis_on() and any(ch["on"] for ch in chs), "farmed": self.farmed(GENESIS),
+                "want": self.wanted(GENESIS), "units": list(units.values()), "way": "farm", "ex": False,
+                "ex_stages": 0, "stages": [], "picked": sum(ch["picked"] for ch in chs if ch["on"]),
+                "todo": total("todo"), "retreats": any(ch["retreats"] and ch["on"] for ch in chs),
+                "unlock": False, "state": "", "party": self.genesis_party()}
+
     def view(self):
-        c = box_farm.DayCounter()
-        teams, listed, line, events = self.teams(), set(self.events()), 0, []
-        wants = {e: set(self.setup(e)["want"]) for e in listed}
+        c, opens = box_farm.DayCounter(), box_farm.ArchiveOpens()
+        line, events = 0, []
         for eid in self.order():
-            d, look, plan = self.setup(eid), self.look(eid), self.plan(eid)
-            mains, pics = self.mains(eid), self.gpics if eid == GENESIS else self.pics
-            for st in plan:
-                st["left"] = c.left(st["key"], st["max"])
-                st["picked"] = st["key"] in d["pick"]
-                st["party"] = teams.get(st["key"], "")
-            on, farmed = [st for st in plan if st["on"]], self.farmed(eid)
-            todo = sum(st["left"] > 0 for st in on) if farmed else 0
-            unlock = self.unlocks(eid)
-            line += bool(unlock and todo)
-            units = []
-            for u in self.units_of(eid):
-                home = [e for e in self.in_events[u] if e in listed]
-                units.append({"unit": u, "on": u in wants[eid], "main": u in mains, "pic": pics.get(u),
-                              "where": "" if eid == GENESIS else self._where(u, plan),
-                              "stages": sum(u in st["units"] for st in plan),
-                              "events": len(home), "wanted_in": sum(u in wants[e] for e in home)})
-            events.append({
-                "eid": eid, "kind": self.kind(eid), "group": KIND_NAMES[self.kind(eid)],
-                "name": self.name(eid), "game_name": self.game_name(eid), "fav": look["fav"],
-                "hidden": look["hide"], "new": self.is_new(eid), "on": d["on"], "farmed": farmed and bool(on),
-                "want": d["want"], "units": units, "way": d["way"], "ex": d["ex"],
-                "ex_stages": sum(st["ex"] for st in plan), "stages": plan, "picked": len(on), "todo": todo,
-                "retreats": bool(self.retreat_in(eid)), "unlock": unlock,
-                "line": line if unlock and todo else 0, "party": teams.get(eid, "")})
+            e = self._genesis_view(c, opens) if eid == GENESIS else self._place_view(eid, c, opens)
+            waits = e["unlock"] and e["todo"] and not opens.is_open(eid)
+            line += bool(waits)
+            look = self.look(eid)
+            events.append({**e, "fav": look["fav"], "hidden": look["hide"], "line": line if waits else 0})
+        most, free = box_farm.archive_access(self.s), opens.free_used()
+        spent = box_farm.ArchiveSpend(box_farm.SPEND_MAX).used()
         return {"events": events, "left": sum(e["todo"] for e in events),
                 "running": sum(e["farmed"] for e in events),
                 "sort": self.sort(), "sorts": [list(x) for x in SORTS], "play": self.s.flag("box_play"),
                 "retreat_most": box_retreat.most(self.s.get("retreat_most")), "party": self.party(),
                 "parties": ["Keep current"] + _names(self.s.get("parties")),
                 "shards_today": sum(sum(r.values()) for r in shard_day.load()["rows"].values()),
+                "archive": any(e["kind"] == "archive" for e in events),
+                "unlocks": {"free": free, "free_most": box_farm.FREE_UNLOCKS, "spent": spent, "most": most,
+                            "left": max(0, box_farm.FREE_UNLOCKS - free) + max(0, most - spent)},
                 "pics": self.s.get("box_pics") or "big",
                 "reset": fmt_wait(box_farm.until_reset())}

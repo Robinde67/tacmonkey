@@ -229,13 +229,13 @@ on screen** to see whether the images match on their window.
 ## Box events
 
 Every box event is set up on its own (3.1). The list on the left is the order they're farmed in; click
-an event to open it on the right, tick its box to farm it. Genesis Hard is one more event in the list,
-and Ex Genesis (a farm of its own) is at its end. Press **Start box farm** to run them all.
+an event to open it on the right, tick its box to farm it. Ex Genesis (a farm of its own) is at its
+end. Press **Start box farm** to run them all.
 
 **Wanted from this event:** a tile per unit whose Soul Shards the event drops, its main units first,
 with where in the event they drop. A tick counts only here; **Tick in all n events** on a ticked unit, or
 the button that shows when you search for a unit, does it everywhere. **EX stages** is a tile of its own
-(skip tickets only).
+(skip tickets only); its stages join the list below once it's ticked.
 
 **Stages shared with other units** shows when a wanted unit's stages also drop units you don't want:
 
@@ -246,18 +246,27 @@ the button that shows when you search for a unit, does it everywhere. **EX stage
   without it the stages are farmed as they are. **Options** has the limit a run.
 
 **What the farm will do** lists the stages with what happens to each today. Tick or untick one by hand
-(**Undo my changes** goes back to what the units say), and pick a team for the event or for one stage.
+(**Undo my changes** goes back to what the units say).
+
+**Genesis Hard** is one entry of the list, farmed in one go, in story order. Click it for all 19 chapters
+on one page: their units, and what happens to shared stages. Its arrow shows the chapters in the list; a
+chapter's own page (from there, or from its name) also has its 5 stages. Each chapter has its own tick;
+the tick on Genesis Hard switches all of it off and on without losing them.
+
+**Teams:** the party in **Options** plays everything done on auto. Genesis Hard can have another one, picked
+on its page.
 
 **The list:** the pencil renames an event on your PC, the star makes it a favourite (farmed first), and
-**⋯** moves it, hides it (not farmed while it's hidden) or removes it from the list (**Check for new
-events** brings it back while it's in the game). Drag an event to put the list in your own order. An
-event that's new since your last visit says **New** and isn't farmed until you set it up.
+**⋯** moves it or hides it (not farmed while it's hidden). Drag an event to put the list in your own order.
+A new event says **New** and isn't farmed until you set it up; My Day says how many there are. An event
+that couldn't be opened says so until a run gets in. Once an event is taken down, its setup is forgotten:
+if it's published again, it's new.
 
 Coming from 3.0.1, the old switches (main event only, solo stages only, retreat, "Do n of m", your own
-stages) are turned into each event's own setup once, farming the same stages as before.
+stages) are turned into the setup of each event and Genesis chapter once, farming the same stages as before.
 
 **Options** holds what counts for every event: play on auto instead of skip tickets, the party on auto,
-the most retreats a run, and the size of the pictures.
+the most retreats a run, how many Archive Access may be spent a day, and the size of the pictures.
 
 A run does each event as its own job, one after another; Genesis goes chapter by chapter (each chapter
 opened once). A job that stays stuck after its grace periods is given up and the next one starts (the end
@@ -275,14 +284,18 @@ nothing is spent twice. Genesis Hard stages are counted the same way.
 
 **Event Archives:** older box events live in Quest > Event > **Event Archives** (Boss Battle
 Quest tab) and must be unlocked there for 24 hours. The farm finds an event there by its name when
-it isn't in the live list. **Use a free unlock** on an event lets the farm open it with one of the
-day's 3 free unlocks when it's locked; they go to the events that ask, in the list's order, and the page
-says which place each has. It's switched on by the first unit you tick on the event's page. **Tick in
-all** switches it on only where the unit is a main unit, so one unit doesn't spend the day's 3 on other
-units' events. OK is pressed
-only if the dialog is for that event and says "Free once per day", read in full. Once it says
-"Owned" (it would cost items) the farm presses Cancel and stops that job. Items and gems are never
-spent. Needs TAC Auto Tap 1.3.1.
+it isn't in the live list. An unlock lasts 24 hours from its own time, so it can cover two game days.
+
+- **Unlock it when it's locked** on an event lets the farm open it: with one of the day's 3 free unlocks,
+  then with an Archive Access if **Archive Access to spend a day** in **Options** allows it (0 to begin
+  with). They go to the events that ask, in the list's order. The switch comes on with the first unit you
+  tick on the event's page; **Tick in all** switches it on only where the unit is a main unit, so one unit
+  doesn't use them up on other units' events.
+- A run starts by reading the archive's list, to see what's still open, also what you unlocked yourself.
+  Open events are farmed first, the soonest to close on top. The rows say **open until 20:05** (your PC's
+  time), **open**, or **no unlock left today**.
+- OK is pressed only if the dialog is for that event and says "Free once per day", or that it costs exactly
+  1 Archive Access. Gems are never spent. Needs TAC Auto Tap 1.3.1, and 1.3.3 to spend an Archive Access.
 
 **Where the events come from:** a file on GitHub (`data/live/box_events.json`) that TACMonkey
 downloads on start with the update check (or **Refresh** / **Check now**). Publishing a new box
