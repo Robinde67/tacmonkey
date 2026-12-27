@@ -284,7 +284,7 @@ R.dev = d => {
       `<section class="panel"><div class="th">Name for players<span>what the Box events page shows</span></div><div style="padding:10px 12px"><input class="inp wide" id="devname" data-in="devname" value="${esc(ev.name)}" placeholder="${esc(ev.eid)}" aria-label="Name for players"></div>` +
       `<div class="th" style="border-top:1px solid var(--line)">Category<span>the list it's opened from: Event Archives clear with Archive, the rest with Events</span></div><div style="padding:10px 12px"><select class="inp wide" data-in="devlist" aria-label="Category">` +
       `${ev.list ? "" : '<option value="" selected>Not known yet</option>'}${ev.lists.map(([k, v]) => `<option value="${k}" ${k === ev.list ? "selected" : ""}>${esc(v)} · ${k === "archive" ? "Archive" : "Events"}</option>`).join("")}</select></div></section>` +
-      `<section class="panel"><div class="th">Units<span>main units show first; free archive unlocks go only to them</span></div><div class="units2">` +
+      `<section class="panel"><div class="th">Units<span>main units show first; Tick in all gives a free archive unlock only to them</span></div><div class="units2">` +
       (ev.units.map(u => `<div class="ut">${u.pic ? `<img src="${u.pic}" alt="">` : '<span class="noimg"></span>'}<b>${esc(u.name)}</b><span class="acts"><button class="star ${u.main ? "on" : ""}" data-act="devmain" data-k="${esc(u.name)}">${u.main ? "★ main" : "☆ main"}</button>` +
         `<button class="lnk ${u.pic ? "mut" : "warn"}" data-act="devpic" data-k="${esc(u.name)}">${u.pic ? "picture" : "pick a picture"}</button></span></div>`).join("") || '<div class="empty">No unit shards in this event\'s loot.</div>') + `</div></section>` +
       `<section class="panel"><div class="th">Stages<span>${ev.draft ? "from the last scan, not published yet" : "as published"}</span></div><div class="scroll" style="max-height:240px"><table class="tbl"><thead><tr><th class="l">Stage</th><th>Tab</th><th>AP</th><th>A day</th><th class="l">Shards</th></tr></thead><tbody>` +
@@ -306,9 +306,8 @@ R.dev = d => {
     `<div class="sec"><h3>Clearing order</h3><div class="ord">${d.order.map((o, k) => `${k ? "<i>›</i>" : ""}<button class="o ${o.k === sel ? "on" : ""}" data-act="devord" data-k="${o.k}">${esc(o.name)}</button>`).join("")}</div>` +
     `<div class="r"><button class="btn sm" data-act="devordmv" data-k="-1" ${sel ? "" : "disabled"} aria-label="Move left">◂</button><button class="btn sm" data-act="devordmv" data-k="1" ${sel ? "" : "disabled"} aria-label="Move right">▸</button><span class="sp"></span><button class="btn sm" data-act="devordpub" ${d.order_live || B ? "disabled" : ""}>Publish order</button></div>` +
     `<p>${d.order_live ? "Live: " + esc(d.live_order.join(" › ")) + (d.order_set ? "" : " (the built-in order)") : "<b style='color:var(--yel)'>Not published yet.</b> Live: " + esc(d.live_order.join(" › "))}. Players can still pick their own on Box events.</p></div>` +
-    `<div class="sec"><h3>Free archive unlocks</h3>${tg("set", d.archive_unlock, "Use the day's free unlocks on locked Event Archives, main units only (stops at Owned)", 'data-k="archive_unlock"')}` +
-    `<div class="r"${d.archive_unlock ? "" : ' style="opacity:.5"'}>${tg("set", d.archive_spend, "Then spend my Archive Accesses (this PC only)", `data-k="archive_spend"${d.archive_unlock ? "" : " disabled"} title="Once the free unlocks are used, the box farm opens a locked event with 1 Archive Access, for ticked main units and EX stages only. Never gems. Counts again from 0 at 00:00 GMT."`)}</div>` +
-    (d.archive_unlock && d.archive_spend ? `<div class="r"><span>At most</span><input class="inp" data-in="archspend" style="width:48px;text-align:right" inputmode="numeric" value="${d.archive_spend_max}" aria-label="Archive Accesses a day"><span>a day, ${d.archive_spent} spent today</span></div>` : "") + `</div>` +
+    `<div class="sec"><h3>Archive Accesses</h3><div class="r">${tg("set", d.archive_spend, "Spend my Archive Accesses (this PC only)", `data-k="archive_spend" title="Once the day's free unlocks are used, the box farm opens a locked event with 1 Archive Access, for events with Use a free unlock on. Never gems. Counts again from 0 at 00:00 GMT."`)}</div>` +
+    (d.archive_spend ? `<div class="r"><span>At most</span><input class="inp" data-in="archspend" style="width:48px;text-align:right" inputmode="numeric" value="${d.archive_spend_max}" aria-label="Archive Accesses a day"><span>a day, ${d.archive_spent} spent today</span></div>` : "") + `</div>` +
     `<div class="sec"><h3>Push a script</h3><select class="inp wide" data-in="devpush" aria-label="Script">${d.scripts.map(n => `<option ${n === pushSel ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>` +
     `<input class="inp wide" id="devnote" placeholder="What's new (players see it)"><div class="r"><span style="font-size:12.5px;color:var(--mut)">${d.pushed.length ? d.pushed.length + " pushed" : "none pushed"}</span><span class="sp"></span>` +
     `<button class="btn sm" data-act="devunpush" ${d.pushed.length && !B ? "" : "disabled"}>Remove…</button><button class="btn sm" data-act="devpush" ${B ? "disabled" : ""}>Push</button></div></div>` +
@@ -386,16 +385,6 @@ function partySel(d, cur) {
   return `<select class="inp sm" data-in="bparty" aria-label="Party on auto" title="The party every box event and Genesis stage is played with on auto">` +
     names.map(p => `<option ${p === cur ? "selected" : ""}>${esc(p)}</option>`).join("") + "</select>";
 }
-// a ticked tile's line: how many of the unit's quests / stages to do (trimming)
-function unitMore(d, r) {
-  const n = r.count || r.most, lock = busy() ? "disabled" : "";
-  // 3.0.1: its own Retreat switch, only while retreating is on and where it shares a stage
-  const rt = !d.retreat || r.retreat == null ? "" : `<button class="opt rt" data-act="bretreat" data-mode="${r.mode}" data-k="${esc(r.unit)}" data-v="${r.retreat ? "" : "1"}" aria-label="Retreat for ${esc(r.unit)}" title="${r.retreat ? `Battles that don't drop ${esc(r.unit)} are left, unless another unit you retreat for drops` : `No retreats for ${esc(r.unit)}. On a stage shared with a unit you do retreat for, battles that drop only ${esc(r.unit)} are left too`}" ${lock}><span class="tg" role="switch" aria-checked="${r.retreat}"></span>Retreat</button>`;
-  if (r.most <= 1 && !rt) return "";
-  if (r.most <= 1) return `<span class="uo" data-act="noop">${rt}</span>`;
-  return `<span class="uo" data-act="noop"><span class="trim">Do<span class="step"><button data-act="bcount" data-mode="${r.mode}" data-k="${esc(r.unit)}" data-d="-1" aria-label="Fewer" ${lock || (n <= 1 ? "disabled" : "")}>−</button><b>${n}</b><button data-act="bcount" data-mode="${r.mode}" data-k="${esc(r.unit)}" data-d="1" aria-label="More" ${lock || (n >= r.most ? "disabled" : "")}>+</button></span>of ${r.most}</span>${rt}</span>`;
-}
-
 function shardsPop() {
   const P = S.bsh, D = P.data;
   if (!D) return "";
@@ -421,9 +410,6 @@ function shardsPop() {
 }
 const boxSet = v => { if (v) { S.data.box = v; draw(); } };
 Object.assign(ACT, {
-  noop: () => {},
-  bcount: async (a, k) => { const r = S.data.box.groups.flatMap(g => g.rows).find(x => x.unit === k && x.mode === a.dataset.mode);
-    if (r) boxSet(await call("box_count", a.dataset.mode, k, (r.count || r.most) + +a.dataset.d)); },
   bshards: async () => { S.bsh = {q: "", src: "", data: await call("box_shards")}; draw(); $("#bshq")?.focus(); },
   bshclose: () => { S.bsh = null; draw(); },
   bshbg: (a, k, d, e) => { if (e.target === a) { S.bsh = null; draw(); } },

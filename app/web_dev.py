@@ -90,7 +90,6 @@ class DevMixin:
                 "live_order": [KIND_NAMES[k] for k in order],
                 "order_live": self._dev_order() == list(order),
                 "order_set": bool(lv.get("order")),
-                "archive_unlock": self._s.flag("archive_unlock", True),
                 "archive_spend": self._s.flag("archive_spend"),
                 "archive_spend_max": box_farm.ArchiveSpend(self._s.get("archive_spend_max", 1)).most,
                 "archive_spent": box_farm.ArchiveSpend(box_farm.SPEND_MAX).used(),
@@ -215,7 +214,7 @@ class DevMixin:
 
     def _published(self, r, result):
         url, data = result
-        self._box.reload(data)
+        self._box.reload(data, fetched=True)
         seen = self._seen_scripts()
         seen.update({sid: sc["version"] for sid, sc in data.get("scripts", {}).items()
                      if seen.get(sid) != "never"})

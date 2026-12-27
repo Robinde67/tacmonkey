@@ -1159,15 +1159,17 @@ class GenesisFarm(ModClient):
         self.status("Running")
         return True
 
-    def run(self, units, counts=None, solo=False):
+    def run(self, units, counts=None, solo=False, own=None):
         """units: unit names (Hard) or chapters like "ch15" / ALL_EXTRA (Extra).
         counts: {unit: how many of its stages to farm} (missing = all of them).
-        solo: Hard only - leave out stages shared with units that aren't picked."""
+        solo: Hard only - leave out stages shared with units that aren't picked.
+        own: Hard only - exactly these stages ("19-1"), whatever the units, counts and solo say."""
         data = load_data(self.mode)
         unknown = [u for u in units if u not in data]
         if unknown:
             raise RuntimeError(f"unknown picks: {unknown}")
-        order = plan(data, units, counts, solo and self.mode == "hard")
+        order = plan(data, units, counts, solo and self.mode == "hard") if own is None else \
+            [st for st in plan(data, list(data)) if st["stage"] in own]
         if self.mode == "hard":
             self.stage_units = shared_owners(data)
         self.check_retreat()
@@ -1179,7 +1181,7 @@ class GenesisFarm(ModClient):
                          f"done today - "
                          f"{', '.join(s['stage'] for s in done)}")
                 order = [s for s in order if s not in done]
-        self.log(f"{name}{' (playing on auto)' if self.autoplay else ''}: {', '.join(units)} -> "
+        self.log(f"{name}{' (playing on auto)' if self.autoplay else ''}: {', '.join(units) or 'your own stages'} -> "
                  f"{len(order)} {self.label} stages"
                  f"{' (solo stages only)' if solo and self.mode == 'hard' else ''}: "
                  f"{', '.join(s['stage'] for s in order)}")

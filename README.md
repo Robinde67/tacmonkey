@@ -74,7 +74,7 @@ stays).
 
 | Folder | What's in it |
 |---|---|
-| `app/` | The story farm (`farm.py`, with `app_config.py` for the version and folders, `gamewin.py` for the game window and the mod connection, `script_store.py` / `script_share.py` / `flow_data.py` for scripts, `vision.py` for finding buttons and `item_goal.py`), its window (`tacmonkey_web.pyw`, `web_main.py`, `api.py`, with the pages in `web/`), the Genesis / Ex Genesis farm (`genesis_farm.py`), the box event farm (`box_farm.py`), the Daily run (`daily_farm.py`, `daily_model.py`), the coin shop scanner (`shop_scan.py`, `shop_model.py`), the event scanner (`event_scan.py`), the shared mod client (`mod_client.py`), live data (`live_data.py`) and unit portraits (`portraits/`) |
+| `app/` | The story farm (`farm.py`, with `app_config.py` for the version and folders, `gamewin.py` for the game window and the mod connection, `script_store.py` / `script_share.py` / `flow_data.py` for scripts, `vision.py` for finding buttons and `item_goal.py`), its window (`tacmonkey_web.pyw`, `web_main.py`, `api.py`, `web_models.py`, `box_setup.py` for the Box events page, with the pages in `web/`), the Genesis / Ex Genesis farm (`genesis_farm.py`), the box event farm (`box_farm.py`), the Daily run (`daily_farm.py`, `daily_model.py`), the coin shop scanner (`shop_scan.py`, `shop_model.py`), the event scanner (`event_scan.py`), the shared mod client (`mod_client.py`), live data (`live_data.py`) and unit portraits (`portraits/`) |
 | `data/live/` | What the Dev page publishes: box events and pushed scripts (every TACMonkey downloads it) |
 | `mod/TACAutoTap/` | BepInEx 6 IL2CPP plugin: presses UI buttons from inside the game over 127.0.0.1:47613 |
 | `tools/` | `modtest.py` (talk to the mod by hand), Genesis loot reader (`--extra` for Extra stages) and reports, and the BepInEx loader patcher |
@@ -228,40 +228,40 @@ on screen** to see whether the images match on their window.
 
 ## Box events
 
-The **Box events** page has the clear order on the left (tick an event to farm it, click it for its
-stages and teams) and the units on the right. **Options** (3.0.1) opens the farm's switches: play
-on auto, retreat, party, main event only, solo stages only, free archive unlocks, picture size.
+Every box event is set up on its own (3.1). The list on the left is the order they're farmed in; click
+an event to open it on the right, tick its box to farm it. Genesis Hard is one more event in the list,
+and Ex Genesis (a farm of its own) is at its end. Press **Start box farm** to run them all.
 
-**Retreat until a ticked unit drops** (3.0, off by default): on a stage that drops several units,
-each battle's drops are read as it loads, and it's left at once and started again when no unit you
-retreat for is in it. A retreat costs 10% of the AP and no attempt. Since 3.0.1 every ticked unit
-that shares a stage has its own **Retreat** switch on its tile (on to start with). Switched off, a
-unit isn't waited for: on a stage it shares with a unit you do retreat for, a battle that drops
-only the switched-off unit is left too. Needs the mod 1.3.6.
+**Wanted from this event:** a tile per unit whose Soul Shards the event drops, its main units first,
+with where in the event they drop. A tick counts only here; **Tick in all n events** on a ticked unit, or
+the button that shows when you search for a unit, does it everywhere. **EX stages** is a tile of its own
+(skip tickets only).
 
-**The units:** every box event that's live, with a tile per unit whose Soul Shards its
-quests drop (portrait, name, quests, how many are left today). Tick units (the number beside a
-ticked unit is how many of its quests to farm) and press **Start box farm**: it opens Quest >
-Event, goes into each event, and skips the quests that drop those units, with the same skip, AP
-refill (Leaves), popups, grace period and pause as the Genesis farm. Needs the mod. The search box
-filters units by name. Portraits are only pictures; nothing is found by them.
+**Stages shared with other units** shows when a wanted unit's stages also drop units you don't want:
 
-**Main units:** an event can have main units (marked on the Dev page, optional, any number). They
-show first with a *Main unit* badge, and the event's other units are folded under "N other units"
-(click to open; a search or a ticked unit shows them anyway). Events without main units show
-every unit. A unit that drops in several events shows once: under the event it's a main unit of,
-else the first one.
+- **Farm them:** cleared whatever drops.
+- **Leave them out:** only the stages where nothing but wanted units drop.
+- **Retreat until X drops:** each battle's drops are read as it loads, and it's left at once and started
+  again when no wanted unit is in it. A retreat costs 10% of the AP and no attempt. Needs the mod 1.3.6;
+  without it the stages are farmed as they are. **Options** has the limit a run.
 
-**Solo stages only** (for all events in Options, or for one in its header; Genesis has its own): a quest that also
-drops another unit's Soul Shard is left out, unless every unit on it is ticked. A unit with only
-shared quests keeps them all and gets a `*`. The tiles' counts, the Archive counter and the farm
-follow it (Qilin's Eins: only Hard 5).
+**What the farm will do** lists the stages with what happens to each today. Tick or untick one by hand
+(**Undo my changes** goes back to what the units say), and pick a team for the event or for one stage.
 
-The Genesis Hard units have their own section below, **Genesis (Hard)** (with *Solo stages
-only*). One **Start** runs a queue: each box event with ticked units as its own job, one after
-another, then Genesis, chapter by chapter (each chapter opened once). A job that stays stuck
-after its grace periods is given up and the next one starts (the end says which). Stop and pause
-cover the whole queue, and the Leaves limits count across it.
+**The list:** the pencil renames an event on your PC, the star makes it a favourite (farmed first), and
+**⋯** moves it, hides it (not farmed while it's hidden) or removes it from the list (**Check for new
+events** brings it back while it's in the game). Drag an event to put the list in your own order. An
+event that's new since your last visit says **New** and isn't farmed until you set it up.
+
+Coming from 3.0.1, the old switches (main event only, solo stages only, retreat, "Do n of m", your own
+stages) are turned into each event's own setup once, farming the same stages as before.
+
+**Options** holds what counts for every event: play on auto instead of skip tickets, the party on auto,
+the most retreats a run, and the size of the pictures.
+
+A run does each event as its own job, one after another; Genesis goes chapter by chapter (each chapter
+opened once). A job that stays stuck after its grace periods is given up and the next one starts (the end
+says which). Stop and pause cover the whole run, and the Leaves limits count across it.
 
 **Finding the way:** between jobs (and after a stop, or with the game left on any menu) the farm
 uses a map of the game's menus (`data/screen_map.json` plus the Event and Genesis screens in
@@ -275,15 +275,14 @@ nothing is spent twice. Genesis Hard stages are counted the same way.
 
 **Event Archives:** older box events live in Quest > Event > **Event Archives** (Boss Battle
 Quest tab) and must be unlocked there for 24 hours. The farm finds an event there by its name when
-it isn't in the live list. Those units carry an **Archive** tag, and the pill at the top counts
-the archive events picked (3 a day): ticking a unit of a 4th event is refused with a warning. A
-locked archive event is unlocked with the day's free unlocks, but only when one of its main units
-is ticked: a ticked unit that also drops in other units' archive events farms those only if they
-are already open, so the 3 a day aren't spent on them. OK is pressed
+it isn't in the live list. **Use a free unlock** on an event lets the farm open it with one of the
+day's 3 free unlocks when it's locked; they go to the events that ask, in the list's order, and the page
+says which place each has. It's switched on by the first unit you tick on the event's page. **Tick in
+all** switches it on only where the unit is a main unit, so one unit doesn't spend the day's 3 on other
+units' events. OK is pressed
 only if the dialog is for that event and says "Free once per day", read in full. Once it says
 "Owned" (it would cost items) the farm presses Cancel and stops that job. Items and gems are never
-spent. Needs TAC Auto Tap 1.3.1. Both are on by default; the Dev page has a switch for each
-(the warning, the free unlock).
+spent. Needs TAC Auto Tap 1.3.1.
 
 **Where the events come from:** a file on GitHub (`data/live/box_events.json`) that TACMonkey
 downloads on start with the update check (or **Refresh** / **Check now**). Publishing a new box
@@ -356,8 +355,8 @@ Needs the mod. Start from the home screen or anywhere in Genesis. Hard units are
   chapter (ch7) on. Tick chapters; the number is how many of their 5 Extra stages to farm. Each
   has 1 attempt a day (1 skip ticket). Extra stages you haven't cleared by hand are locked and
   skipped.
-- **Solo stages only:** leaves out a unit's stages that it shares with another unit, unless
-  every unit on that stage is ticked. Units with only shared stages (marked `*`) keep them.
+- **Stages shared with other units:** farm them, leave them out, or retreat until a wanted unit
+  drops, as on every box event.
 - **Pause** waits for the stage it's on to finish. You can play meanwhile: on **Resume** (or
   F8) the farm finds its way back to the chapter. F9 stops it.
 - **Grace period (built in):** when the game answers slowly, every wait stretches (up to 3x)

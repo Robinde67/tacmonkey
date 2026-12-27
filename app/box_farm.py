@@ -35,6 +35,7 @@ TABLE_FILES = (app_config.RES_DIR / "archive_names.json",
 NAMES_FILE = app_config.APP_DIR / "archive_names_found.json"
 SPENT_FILE = app_config.APP_DIR / "archive_spent.json"   # Archive Accesses the farm spent today
 SPEND_MAX = 99
+NO_UNLOCK = "\"Use a free unlock\" is off for it on the Box events page"
 
 
 def _names(path, key=None):
@@ -473,8 +474,8 @@ class BoxFarm(genesis_farm.GenesisFarm):
         todo = [(e, q) for e, q in order
                 if not self.counter.finished(quest_key(e, q), q.get("max") or 1)]
         names = lambda lst: ", ".join(q["title"] for _, q in lst)
-        unlock_on = self.mapper.free_unlock   # the page's "free archive unlocks" switch
-        who = list(units) + (["EX stages"] if ex else []) + (["your own stages"] if own else [])
+        unlock_on = self.mapper.free_unlock   # the event's "Use a free unlock" switch
+        who = list(units) + (["EX stages"] if ex else []) or ["your own stages"]
         self.log(f"Box farm{' (playing on auto)' if self.autoplay else ''}: {', '.join(who)} -> "
                  f"{len(order)} quest{'s' if len(order) != 1 else ''}"
                  + (f", {len(order) - len(todo)} already done today" if len(todo) < len(order) else "")
@@ -493,11 +494,10 @@ class BoxFarm(genesis_farm.GenesisFarm):
                     self.here = None
                 st = {"stage": q["title"]}
                 self.source = self.data["events"].get(eid, {}).get("name") or eid
-                # ticking an event's EX stages (or its stages one by one) lets its free unlock be
-                # used, as a main unit does
+                # own: the page decided about the unlock; else as before, only for a main unit
                 why = "" if eid in ex or eid in own else unlock_reason(self.data["events"].get(eid, {}), units)
                 self.mapper.free_unlock = unlock_on and not why
-                self.mapper.no_unlock_note = why
+                self.mapper.no_unlock_note = why or ("" if unlock_on else NO_UNLOCK)
                 while True:
                     try:
                         self.stage_from, self.playing = time.time(), False
