@@ -1,6 +1,6 @@
 {
  "format": 1,
- "updated": "2026-12-25 21:25",
+ "updated": "2026-12-27 18:46",
  "events": {
   "ADVANCE_ORION_CC": {
    "quests": [
@@ -3442,6 +3442,11 @@
        "type": "ItemPiecePiece"
       },
       {
+       "iname": "IT_PI_DUNG_AIZ",
+       "name": "Ais Wallenstein Soul Shard",
+       "type": "UnitPiece"
+      },
+      {
        "iname": "IT_EQ_DIAGRAMPIECE_MFEN_SWORD",
        "name": "White Serpent Blade Diagram Piece",
        "type": "ItemPiecePiece"
@@ -3590,6 +3595,11 @@
        "type": "UnitPiece"
       },
       {
+       "iname": "IT_PI_DUNG_AIZ",
+       "name": "Ais Wallenstein Soul Shard",
+       "type": "UnitPiece"
+      },
+      {
        "iname": "IT_EQ_DIAGRAMPIECE_MOU_GAROMANTLE",
        "name": "Hungry Wolf Cape Diagram Piece",
        "type": "ItemPiecePiece"
@@ -3616,7 +3626,8 @@
    "chapter": "ADVANCE_DUNG_01",
    "list": "archive",
    "id": "ADVANCE_DUNG_01",
-   "added": "2026-11-25"
+   "added": "2026-11-25",
+   "archive_name": "DanMachi Advance"
   },
   "ADVANCE_REN_CC": {
    "name": "Soap Bubbles and Deception",
