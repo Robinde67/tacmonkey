@@ -203,7 +203,10 @@ class GenesisFarm(ModClient):
         self.autoplay = bool(play) and mode == "hard"   # not "play": DailyFarm.play is a method
         # 3.0: the ticked units (None: off). A stage that also drops others is played on auto,
         # leaving each battle that none of them is in (box_retreat.py)
-        self.retreat = set(retreat) if retreat and mode == "hard" else None
+        # retreat as {stage: units}: each Genesis chapter waits for its own (3.1)
+        self.retreat_at = retreat if isinstance(retreat, dict) and mode == "hard" else None
+        self.retreat = set().union(*retreat.values()) if self.retreat_at else \
+            set(retreat) if retreat and mode == "hard" else None
         self.retreat_most = retreat_most
         self.stage_units = {}     # Hard stage -> the units that drop there (run() fills it)
         self._player = None
@@ -238,12 +241,13 @@ class GenesisFarm(ModClient):
                     secs=round(now - self.stage_from, 1) if self.stage_from else None)
         self.stage_from = now
 
-    def wants(self, units, ex=False):
+    def wants(self, units, ex=False, stage=None):
         """The ticked units to retreat for on a stage dropping these units, or an empty set."""
         if not self.retreat or ex:
             return set()
+        ticked = self.retreat if self.retreat_at is None else self.retreat_at.get(stage)
         import box_retreat   # imported here: it imports this file
-        return box_retreat.wanted(units, self.retreat)
+        return box_retreat.wanted(units, ticked)
 
     def check_retreat(self):
         """At the start of a run: retreating needs a mod that can read a battle's drops."""
@@ -921,7 +925,7 @@ class GenesisFarm(ModClient):
                       f"  {key}: team screen didn't open - skipped")
             return
         self.sleep(SETTLE)
-        want = self.wants(self.stage_units.get(st["stage"], ()))
+        want = self.wants(self.stage_units.get(st["stage"], ()), stage=st["stage"])
         if self.autoplay or want:
             most = att[1] if att else SKIPS
             self.skips = most - (att[0] if att else 0)
@@ -1159,15 +1163,20 @@ class GenesisFarm(ModClient):
         self.status("Running")
         return True
 
-    def run(self, units, counts=None, solo=False):
+    def run(self, units, counts=None, solo=False, own=None):
         """units: unit names (Hard) or chapters like "ch15" / ALL_EXTRA (Extra).
         counts: {unit: how many of its stages to farm} (missing = all of them).
-        solo: Hard only - leave out stages shared with units that aren't picked."""
+        solo: Hard only - leave out stages shared with units that aren't picked.
+        own: Hard only - exactly these stages ("19-1"), whatever the units, counts and solo say;
+        a list is farmed in its order."""
         data = load_data(self.mode)
         unknown = [u for u in units if u not in data]
         if unknown:
             raise RuntimeError(f"unknown picks: {unknown}")
-        order = plan(data, units, counts, solo and self.mode == "hard")
+        order = plan(data, units, counts, solo and self.mode == "hard") if own is None else \
+            [st for st in plan(data, list(data)) if st["stage"] in own]
+        if isinstance(own, list):
+            order.sort(key=lambda st: own.index(st["stage"]))
         if self.mode == "hard":
             self.stage_units = shared_owners(data)
         self.check_retreat()
@@ -1179,7 +1188,7 @@ class GenesisFarm(ModClient):
                          f"done today - "
                          f"{', '.join(s['stage'] for s in done)}")
                 order = [s for s in order if s not in done]
-        self.log(f"{name}{' (playing on auto)' if self.autoplay else ''}: {', '.join(units)} -> "
+        self.log(f"{name}{' (playing on auto)' if self.autoplay else ''}: {', '.join(units) or 'your own stages'} -> "
                  f"{len(order)} {self.label} stages"
                  f"{' (solo stages only)' if solo and self.mode == 'hard' else ''}: "
                  f"{', '.join(s['stage'] for s in order)}")

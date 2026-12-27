@@ -55,7 +55,12 @@ def owned_count(said):
 
 class Unavailable(RuntimeError):
     """The event can't be opened now: not in its list (ended) or still locked in the archive.
-    Waiting won't change that - the box farm skips its quests for this run."""
+    Waiting won't change that - the box farm skips its quests for this run.
+    why: "gone" (in no list), "used" (locked, today's unlocks are used up) or "locked"."""
+
+    def __init__(self, text, why="gone"):
+        super().__init__(text)
+        self.why = why
 
 
 def norm_name(s):
@@ -128,8 +133,8 @@ class MapScanner:
         # unlock a locked archive event with the day's free unlock (never items): the box farm
         # turns it on from the setting
         self.free_unlock = False
-        # owned Archive Accesses the farm may spend once the free unlocks are used (the Dev page's
-        # switch): box_farm.ArchiveSpend, or None = never. Needs free_unlock on too
+        # owned Archive Accesses the farm may spend once the free unlocks are used ("Archive Access
+        # to spend a day"): box_farm.ArchiveSpend, or None = never. Needs free_unlock on too
         self.spend = None
         self.no_unlock_note = ""   # why free_unlock is off for this event (box_farm.unlock_reason)
         self.unlock_tried = set()   # names whose Confirm Unlock was already opened this time
@@ -138,6 +143,10 @@ class MapScanner:
         self.by_id = False          # archive_by_id: open locked entries' dialogs to read their id
         self.found_name = None      # open_event: what the Event Archives called the event
         self.others = set()         # entry names whose dialog named another event
+        self.on_unlock = None       # called with True (an Archive Access) or False (free)
+        self.on_free_out = None     # called when a dialog says the day's free unlocks are used
+        self.used_up = False        # open_event: it stayed locked because none was left
+        self.anew = False           # open_event: go in through the list even if its map is open
 
     # ---------- where ----------
     def on_map(self):
@@ -541,8 +550,9 @@ class MapScanner:
         """Get to the event's map from anywhere: the menu map to its list, its entry, QUEST.
         A Boss Battle event that has left its list is looked for in the Event Archives too
         (by name: names = the event's name and its stages' "<event> - Hard 1" titles)."""
-        if self.on_map() and self.chapter_id() == event:
+        if not self.anew and self.on_map() and self.chapter_id() == event:
             return True
+        self.anew = self.used_up = False
         self.unlock_tried, self.unlock_note, self.found_name = set(), "", None
         self.others = set()
         lists = [list_screen]
@@ -568,10 +578,11 @@ class MapScanner:
             if self.locked:
                 if self.no_unlock_note and not self.free_unlock:   # left locked on purpose
                     raise Unavailable(f"{self.locked} is locked in the Event Archives - "
-                                      f"{self.no_unlock_note}")
+                                      f"{self.no_unlock_note}", "locked")
                 raise Unavailable(f"{self.locked} is locked in the Event Archives - unlock it in "
                                   "the game first"
-                                  + (f" ({self.unlock_note})" if self.unlock_note else ""))
+                                  + (f" ({self.unlock_note})" if self.unlock_note else ""),
+                                  "used" if self.used_up else "locked")
             raise Unavailable(f"{event} isn't in the {' or '.join(lists)} (has the event ended?)")
         self.found_name = entry.get("archive_name")
         self.f.press(entry, event)
@@ -654,6 +665,10 @@ class MapScanner:
             "free once per day" in text and "owned" not in text
         owned, why = None, ""
         costs = COST_RE.search(plain(text))   # the dialog once the free unlocks are used
+        if ours and costs:   # it isn't free any more today
+            self.used_up = self.free_unlock
+            if self.on_free_out:
+                self.on_free_out()
         if ours and self.free_unlock and self.spend and not free and "free once per day" not in text:
             owned, why = self.pay_note(name, text)
         btn = popup_btn("/btn_ok" if free or (owned and not why) else "/btn_cancel")
@@ -675,7 +690,8 @@ class MapScanner:
                                 "the mod can't read the unlock's cost - update TACMonkey (TAC "
                                 "Auto Tap 1.3.1)" if not whole and not why and not costs else
                                 f"today's free unlocks are used up; {why}" if why else
-                                "today's free unlocks are used up; the farm never spends items")
+                                f"today's free unlocks are used up; {ACCESS} to spend is 0 in "
+                                "Options on Box events")
             self.log(f"{name}: {self.unlock_note} - not unlocked")
             return "locked"
         if paid:
@@ -683,12 +699,13 @@ class MapScanner:
                      f"spent today, {owned - 1:,} left)")
         else:
             self.log(f"Unlocked {name} with today's free unlock (24 hours)")
+        opened = lambda: (self.on_unlock and self.on_unlock(paid), "unlocked")[1]  # noqa: E731
         # the game says it's open: its OK (a game notice) closes it
         for _ in range(10):
             self.f.sleep(1.0)
             els = self.f.elements()
             if any(e["top"] and e["path"].endswith(f"/{node}/btn_opened") for e in els):
-                return "unlocked"
+                return opened()
             ok = next((e for e in els if e["top"] and e["on"] and
                        ("Win_Btn_Decide" in e["path"] or e["path"].endswith("/btn_ok"))), None)
             if paid and any(UNLOCK_POPUP in e["path"] for e in els if e["top"]):
@@ -704,7 +721,7 @@ class MapScanner:
                     return "locked"
             if ok:
                 self.f.press(ok, "OK")
-        return "unlocked"
+        return opened()
 
     def pay_note(self, name, text):
         """(owned, why not) for a Confirm Unlock that isn't free: an owned Archive Access may be

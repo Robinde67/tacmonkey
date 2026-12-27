@@ -35,6 +35,10 @@ TABLE_FILES = (app_config.RES_DIR / "archive_names.json",
 NAMES_FILE = app_config.APP_DIR / "archive_names_found.json"
 SPENT_FILE = app_config.APP_DIR / "archive_spent.json"   # Archive Accesses the farm spent today
 SPEND_MAX = 99
+OPENS_FILE = app_config.APP_DIR / "archive_opens.json"   # when the farm unlocked what (ArchiveOpens)
+FREE_UNLOCKS = 3                # a game day
+UNLOCK_SECS = 24 * 3600         # an unlock lasts 24 hours from its own time: it can cover two game days
+NO_UNLOCK = "\"Unlock it when it's locked\" is off for it on the Box events page"
 
 
 def _names(path, key=None):
@@ -269,6 +273,136 @@ class ArchiveSpend:
             return False
 
 
+def archive_access(settings):
+    """"Archive Access to spend a day" (Options on Box events), 0 = never. Until it's set: what the
+    Dev page's switch of 3.0 allowed on the PC that had it, else 0."""
+    v = settings.get("archive_access")
+    if v is None:
+        if not (settings.flag("archive_spend") and live_data.DEV_FILE.exists()):
+            return 0
+        v = settings.get("archive_spend_max", 1)
+    try:
+        return max(0, min(SPEND_MAX, int(v)))
+    except (TypeError, ValueError):
+        return 0
+
+
+class ArchiveOpens:
+    """Which Event Archives events are open and until when, how many free unlocks the farm used
+    today, and why an event couldn't be opened. Kept in a file, shown on the Box events page.
+
+    "open": {event id: {"until": time, or None when someone else unlocked it, "seen": time}}
+    "closed": {event id: {"why": "used" / "locked" / "gone", "day": game day}}
+    "free": {"day": game day, "n": used}"""
+    TEXTS = {"used": "no unlock left today", "locked": "locked in the archive",
+             "gone": "couldn't be opened"}
+
+    def __init__(self, path=None, now=time.time):
+        self.path, self.now = path or OPENS_FILE, now
+        try:
+            d = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            d = {}
+        part = lambda k: {e: v for e, v in d[k].items() if isinstance(v, dict)} \
+            if isinstance(d, dict) and isinstance(d.get(k), dict) else {}   # noqa: E731
+        num = lambda v: type(v) in (int, float)   # noqa: E731
+        self.open = {e: v for e, v in part("open").items()
+                     if num(v.get("seen")) and (v.get("until") is None or num(v["until"]))}
+        self.closed = {e: v for e, v in part("closed").items() if v.get("why") in self.TEXTS}
+        free = d.get("free") if isinstance(d, dict) else None
+        self.free = free if isinstance(free, dict) and type(free.get("n")) is int else {}
+
+    def save(self):
+        for e in [e for e in self.open if self.ends(e) + UNLOCK_SECS < self.now()]:
+            del self.open[e]
+        try:
+            self.path.write_text(json.dumps({"open": self.open, "closed": self.closed,
+                                             "free": self.free}, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+
+    def ends(self, eid):
+        """When it closes at the latest (one unlocked by hand: 24 hours after it was seen open)."""
+        v = self.open.get(eid)
+        return 0 if not v else v["seen"] + UNLOCK_SECS if v["until"] is None else v["until"]
+
+    def is_open(self, eid):
+        return self.ends(eid) > self.now()
+
+    def ran_out(self, eid):
+        """It was open, and its 24 hours are over."""
+        return eid in self.open and not self.is_open(eid)
+
+    # ---------- what the farm tells ----------
+    def unlocked(self, eid, paid):
+        self.open[eid] = {"until": self.now() + UNLOCK_SECS, "seen": self.now()}
+        self.closed.pop(eid, None)
+        if not paid:
+            self.free = {"day": game_day(), "n": min(FREE_UNLOCKS, self.free_used() + 1)}
+        self.save()
+
+    def no_free(self):
+        """The game asks for an Archive Access: the day's free ones are used, by whomever."""
+        self.free = {"day": game_day(), "n": FREE_UNLOCKS}
+        self.save()
+
+    def entered(self, eid, archive):
+        """Its page opened."""
+        self.closed.pop(eid, None)
+        if archive:
+            self.seen(eid, True)
+        self.save()
+
+    def seen(self, eid, is_open):
+        """How the archive's list showed it."""
+        if not is_open:
+            self.open.pop(eid, None)
+        elif not self.is_open(eid):
+            self.open[eid] = {"until": None, "seen": self.now()}
+
+    def shut(self, eid, why):
+        self.closed[eid] = {"why": why, "day": game_day()}
+        if why != "gone":
+            self.open.pop(eid, None)
+        self.save()
+
+    # ---------- what's shown and planned ----------
+    def free_used(self):
+        return max(0, min(FREE_UNLOCKS, self.free["n"])) if self.free.get("day") == game_day() else 0
+
+    def text(self, eid):
+        """"open until 20:05" (this PC's time), "open", why it couldn't be opened, or ""."""
+        if self.is_open(eid):
+            until = self.open[eid]["until"]
+            return "open" if until is None else time.strftime("open until %H:%M", time.localtime(until))
+        c = self.closed.get(eid)
+        # "gone" stays until a run gets in; the others are about today
+        return self.TEXTS[c["why"]] if c and (c["why"] == "gone" or c.get("day") == game_day()) else ""
+
+    def first(self, eids):
+        """The still open ones first, the soonest to close on top (one unlocked by hand can close any
+        time: before those); the rest stay in their order."""
+        rank = lambda e: (2, 0) if not self.is_open(e) else \
+            (0, 0) if self.open[e]["until"] is None else (1, self.open[e]["until"])   # noqa: E731
+        return sorted(eids, key=rank)
+
+
+def archive_states(data, entries):
+    """{event id: open?} from the archive list's [(name, locked)], for the events found in it."""
+    out, known = {}, archive_names()
+    for eid, ev in data["events"].items():
+        if live_data.event_kind(ev) != "archive":
+            continue
+        names = {map_scan.norm_name(n) for n in map_scan.event_names(ev.get("name"), ev.get("quests", ()))
+                 + [ev.get("archive_name"), known.get(ev.get("chapter") or eid)] if n}
+        rows = [(map_scan.norm_name(n), locked) for n, locked in entries]
+        hit = [locked for n, locked in rows if n in names] or \
+            [locked for n, locked in rows if map_scan.longer_name(n, names)]
+        if hit:
+            out[eid] = not hit[0]
+    return out
+
+
 def left_today(data, counter, eid, quests=None):
     """(quests left today, quests in all) for an event (or just the given quests)."""
     qs = quests if quests is not None else data["events"][eid]["quests"]
@@ -277,15 +411,30 @@ def left_today(data, counter, eid, quests=None):
 
 
 class BoxFarm(genesis_farm.GenesisFarm):
-    def __init__(self, data=None, counter=None, play=False, **kw):
+    def __init__(self, data=None, counter=None, play=False, opens=None, **kw):
         super().__init__(mode="hard", play=play, record=kw.pop("record", True), **kw)
         self.label = "Box"
         self.data = data or live_data.load()
         self.counter = counter or DayCounter()
         self.nav = EventScanner(log=self.log, stop=self.stop)
         self.mapper = map_scan.MapScanner(self, log=self.log)   # Genesis-style event maps
+        self.opens = opens or ArchiveOpens()
+        self.mapper.on_free_out = self.opens.no_free
         self.here = None   # (event id, tab) whose quest list / map is open
         self.spots = {}    # quest id -> node spot on the open map
+
+    def read_archive(self):
+        """The Event Archives' Boss Battle Quest list, read once at the start of a run: which of
+        these events are open, also those the player unlocked. Nothing is pressed in it."""
+        self.log("Reading the Event Archives: which events are still open")
+        self.navigator.go("archive")   # ends on its Boss Battle Quest tab
+        self.wait_for(lambda: any(e["top"] and "/viewport/list/" in e["path"] for e in self.elements()), 8)
+        states = archive_states(self.data, self.mapper.archive_entries())
+        for eid, is_open in states.items():
+            self.opens.seen(eid, is_open)
+        self.opens.save()
+        names = [self.data["events"][e].get("name") or e for e, is_open in states.items() if is_open]
+        self.log(f"  open now: {', '.join(names) or 'none'}")
 
     # ---------- finding the quest ----------
     def open_quest_list(self, eid, tab):
@@ -411,7 +560,9 @@ class BoxFarm(genesis_farm.GenesisFarm):
             # by its id on an earlier run
             names = map_scan.event_names(ev.get("name"), ev["quests"]) + \
                 [n for n in (ev.get("archive_name"), archive_names().get(chapter)) if n]
+            ms.on_unlock = lambda paid: self.opens.unlocked(eid, paid)
             ms.open_event(chapter, ev.get("list") or "event list", self.navigator, names)
+            self.opens.entered(eid, bool(ms.found_name))
             if ms.found_name and map_scan.norm_name(ms.found_name) not in \
                     {map_scan.norm_name(n) for n in names}:
                 remember_archive_name(chapter, ms.found_name)
@@ -473,8 +624,8 @@ class BoxFarm(genesis_farm.GenesisFarm):
         todo = [(e, q) for e, q in order
                 if not self.counter.finished(quest_key(e, q), q.get("max") or 1)]
         names = lambda lst: ", ".join(q["title"] for _, q in lst)
-        unlock_on = self.mapper.free_unlock   # the page's "free archive unlocks" switch
-        who = list(units) + (["EX stages"] if ex else []) + (["your own stages"] if own else [])
+        unlock_on = self.mapper.free_unlock   # the event's "Unlock it when it's locked" switch
+        who = list(units) + (["EX stages"] if ex else []) or ["your own stages"]
         self.log(f"Box farm{' (playing on auto)' if self.autoplay else ''}: {', '.join(who)} -> "
                  f"{len(order)} quest{'s' if len(order) != 1 else ''}"
                  + (f", {len(order) - len(todo)} already done today" if len(todo) < len(order) else "")
@@ -493,16 +644,17 @@ class BoxFarm(genesis_farm.GenesisFarm):
                     self.here = None
                 st = {"stage": q["title"]}
                 self.source = self.data["events"].get(eid, {}).get("name") or eid
-                # ticking an event's EX stages (or its stages one by one) lets its free unlock be
-                # used, as a main unit does
+                # own: the page decided about the unlock; else as before, only for a main unit
                 why = "" if eid in ex or eid in own else unlock_reason(self.data["events"].get(eid, {}), units)
                 self.mapper.free_unlock = unlock_on and not why
-                self.mapper.no_unlock_note = why
+                self.mapper.no_unlock_note = why or ("" if unlock_on else NO_UNLOCK)
                 while True:
                     try:
                         self.stage_from, self.playing = time.time(), False
                         if self.mind_reset():
                             self.here = None
+                        if self.opens.ran_out(eid):   # its 24 hours ended: in through the list again
+                            self.here, self.mapper.anew = None, True
                         self.farm_quest(eid, q)
                         break
                     except box_play.Moved as e:   # moved by hand while paused: from the top
@@ -512,6 +664,7 @@ class BoxFarm(genesis_farm.GenesisFarm):
                     except map_scan.Unavailable as e:   # waiting won't open it
                         self.here = None
                         off[eid] = str(e)
+                        self.opens.shut(eid, e.why)
                         stats.event("event_closed", source=self.source)
                         left = [q2["title"] for e2, q2 in todo if e2 == eid]
                         self.say(f"  {e} - skipping its {len(left)} "

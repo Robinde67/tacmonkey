@@ -265,7 +265,7 @@ def fetch(timeout=8):
         save_cache(data)
         return data
     if isinstance(last, urllib.error.HTTPError) and last.code == 404:
-        return load()   # not published yet: nothing new
+        return {**load(), "kept": True}   # not published yet: nothing new, only this PC's copy
     raise LiveError(f"couldn't reach GitHub ({last})")
 
 
