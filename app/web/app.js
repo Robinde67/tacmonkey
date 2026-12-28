@@ -406,6 +406,8 @@ const svg = (d, look) => `<svg class="ico ${look || ""}" viewBox="0 0 16 16" ari
 const ICO = {pen: svg('<path d="M3 13l.7-3L10.900 2.800a1.200 1.200 0 0 1 1.700 0l.6.6a1.200 1.200 0 0 1 0 1.700L6 12.300z"/>'), star: svg('<path d="M8 1.900l1.900 3.900 4.200.6-3.050 3 .72 4.250L8 11.650l-3.770 2 .72-4.250-3.050-3 4.200-.6z"/>'),
   more: svg('<circle cx="3" cy="8" r="1.300"/><circle cx="8" cy="8" r="1.300"/><circle cx="13" cy="8" r="1.300"/>', "fill"), grip: svg('<circle cx="6" cy="4" r="1.200"/><circle cx="10" cy="4" r="1.200"/><circle cx="6" cy="8" r="1.200"/><circle cx="10" cy="8" r="1.200"/><circle cx="6" cy="12" r="1.200"/><circle cx="10" cy="12" r="1.200"/>', "fill"),
   down: svg('<path d="M4 6l4 4 4-4"/>', "chev")};
+// "Scan teams": reads every team's name off the team screen that's open in the game
+const teamBtn = (look = "") => `<button class="btn ${look}" data-act="tscan" title="Open a team screen in the game first (tap any stage). Reads the names of all your teams for these menus; your team isn't changed." ${busy() ? "disabled" : ""}>Scan teams</button>`;
 const teamSel = (d, cur, same) => `<select class="inp" data-in="bteam" aria-label="Team for Genesis Hard" ${busy() ? "disabled" : ""}><option value="">${esc(same)}</option>${d.parties.concat(cur && !d.parties.includes(cur) ? [cur] : []).map(p => `<option value="${esc(p)}" ${p === cur ? "selected" : ""}>${esc(p)}</option>`).join("")}</select>`;
 // every entry that can be open: the events, Genesis Hard and its chapters
 const boxAll = d => d.events.flatMap(e => [e, ...(e.chapters || [])]);
@@ -468,7 +470,7 @@ function boxOpts(d) {
   const lock = busy() ? "disabled" : "";
   return `<section class="opts" id="bopts" aria-label="Options for every event">` +
     tg("set", d.play, "Play stages on auto (no skip tickets)", `data-k="box_play" ${lock} title="Each box event and Genesis stage is played on auto, as many times as attempts are left today. A lost battle stops the farm. EX stages are always skip-ticketed."`) +
-    `<div class="fld"><span>Party on auto</span>${partySel(d, d.party)}</div>` +
+    `<div class="fld"><span>Party on auto</span>${partySel(d, d.party)}${teamBtn("sm")}</div>` +
     `<div class="fld"><span>Retreats at most</span><input class="inp amt" data-in="retreat_most" inputmode="numeric" value="${d.retreat_most}" aria-label="Retreats a run" title="After this many retreats the battle is played out, whatever drops" ${lock}><span>a run</span></div>` +
     `<div class="fld"><span>Archive Access to spend</span><input class="inp amt" data-in="archive_access" inputmode="numeric" value="${d.unlocks.most}" aria-label="Archive Access to spend a day" title="Once the day's ${d.unlocks.free_most} free unlocks are used, a locked event is opened with 1 Archive Access, for events with Unlock it when it's locked on. 0: never. Gems are never spent." ${lock}><span>a day</span></div>` +
     `<div class="fld"><span>Pictures</span><span class="seg">${[["big", "Big"], ["small", "Small"], ["off", "Off"]].map(([v, l]) => `<button data-act="upics" data-k="${v}" aria-pressed="${(d.pics || "big") === v}">${l}</button>`).join("")}</span></div></section>`;
@@ -509,7 +511,7 @@ const wayNames = w => w.length > 2 ? "a wanted unit" : orList(w);
 function genesisPanel(d, e) {
   const lock = busy() ? "disabled" : "", none = !e.chapters.some(c => c.on);
   const note = none ? "Tick the units you want from its chapters." : e.hidden ? "Hidden, so it isn't farmed." : e.on ? "" : "Switched off: the chapters keep their ticks.";
-  return `<article class="ev">` + evHead(d, e, note, `<span class="fld">Team on auto ${teamSel(d, e.party, "Same as all: " + d.party)}</span>`) +
+  return `<article class="ev">` + evHead(d, e, note, `<span class="fld">Team on auto ${teamSel(d, e.party, "Same as all: " + d.party)}${teamBtn("sm")}</span>`) +
     `<section class="gchs">` + e.chapters.map(c => { const shared = c.stages.some(isShared);
       return `<div class="ch" data-ch="${esc(c.eid)}"><button class="ck" role="checkbox" aria-checked="${c.on}" data-act="bev" data-k="${esc(c.eid)}" aria-label="Farm ${esc(c.name)}" ${lock}></button>` +
         `<div class="cn"><button class="lnk" data-act="bopen" data-k="${esc(c.eid)}" title="Open this chapter: its stages one by one">${esc(chShort(c))}</button>${c.new ? '<span class="newc">New</span>' : ""}<small>${esc(c.name.slice(chShort(c).length + 2))}</small></div>` +
@@ -628,14 +630,14 @@ function dailyOv(d, t) {
   }
   const table = d.rows.filter(r => r.on).map(r => `<tr><td class="n l">${esc(r.title)}</td><td>${r.ap}</td><td>${r.used == null ? "–" : r.used}/${r.a}</td>` +
     `<td><input class="inp amt rn" data-in="druns" data-k="${esc(r.key)}" inputmode="numeric" value="${r.runs ?? ""}" placeholder="${r.limit ?? "1"}" aria-label="Runs a day for ${esc(r.title)}" title="Runs a day (blank: the game's ${r.limit ? r.limit : "count"}). Never more than the game allows." ${busy() ? "disabled" : ""}></td>` +
-    `<td class="l"><select class="inp" data-in="dparty" data-k="${esc(r.key)}" aria-label="Party">${d.parties.map(p => `<option ${p === r.party ? "selected" : ""}>${esc(p)}</option>`).join("")}</select></td></tr>`).join("");
+    `<td class="l"><select class="inp" data-in="dparty" data-k="${esc(r.key)}" aria-label="Party">${(d.parties.includes(r.party) ? d.parties : [...d.parties, r.party]).map(p => `<option ${p === r.party ? "selected" : ""}>${esc(p)}</option>`).join("")}</select></td></tr>`).join("");
   const head = `${d.left ? d.left + " left today" : d.read ? "done for today" : "today's counts not read yet"} · ${d.ticked} ticked · ${d.runs} runs, ${d.ap} AP a day · resets in ${esc(d.reset)}`;
   return `<div class="ovl" data-act="dlybg"><div class="pk dly" role="dialog" aria-modal="true" aria-label="Daily stages">` +
     `<div class="pkh"><h2>Daily stages</h2><span>${head}</span>${t ? tg("dlyon", t.on, "In " + esc(dayName()), `data-k="${esc(t.id)}"`) : ""}</div>` +
     `<div class="pkbody"><div class="pkl scroll">${list || '<div class="pkhint">No stages yet: press + Add stages.</div>'}</div>` +
     `<div class="pkr dlr"><div class="scroll grow">${table ? `<table class="tbl"><thead><tr><th class="l">Party for each ticked stage</th><th>AP</th><th>Today</th><th>Runs</th><th class="l">Party</th></tr></thead><tbody>${table}</tbody></table>` : '<div class="pkhint">Tick stages on the left: each gets its party here (Keep current: the game\'s own pick).</div>'}</div>` +
     `<div class="dlo">${tg("dopt", d.leaves, "Use leaves", 'data-k="leaves"')}${tg("dopt", d.restore, "Put my party back", 'data-k="restore"')}${tg("dopt", d.home, "Home after", 'data-k="home"')}</div></div></div>` +
-    `<div class="pkf"><button class="btn" data-act="pkopen">+ Add stages</button><button class="btn" data-act="run" data-k="daily_read" ${busy() ? "disabled" : ""}>Read from game</button>` +
+    `<div class="pkf"><button class="btn" data-act="pkopen">+ Add stages</button><button class="btn" data-act="run" data-k="daily_read" ${busy() ? "disabled" : ""}>Read from game</button>${teamBtn()}` +
     `<span class="sp"></span><button class="btn" data-act="dlyclose">Close</button></div></div></div>`;
 }
 /* "+ Add stages": the saved banner scan on the left, the picked banner's stages on the right */
@@ -896,6 +898,7 @@ document.addEventListener("click", async e => {
     case "pkpick": S.picker.bid = k; return load();
     case "pkshow": S.picker.show.add(k); return draw();
     case "pkscan": if (await call("run", "daily_scan", k || null, 0)) toast(k ? "Reading this banner in the game…" : "Reading the banners in the game…"); return poll();
+    case "tscan": toast(await call("run", "team_scan") ? "Reading your teams…" : "Something is running already"); return poll();
     case "pkstop": await call("stop"); return poll();
     case "pkadd": { const n = S.picker.ticks.size; S.data.daily = await call("daily_add", [...S.picker.ticks]); S.picker = null; draw();
       return toast(n === 1 ? "Added 1 stage (ticked)" : `Added ${n} stages (ticked)`); }

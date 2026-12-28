@@ -16,7 +16,6 @@ KEEP = "Keep current"   # leave the game's party alone
 TEAM = "PartyEditor2(Clone)/CanvasBoundsPanel/main/Team"
 PULL_ITEM = re.compile(r"Pulldown_contents/Item_(\d+)$")
 PULL_LIST = "Team/bg/Pulldown_bg/Scroll_View"
-OUTSIDE = (0.5, 0.95)
 
 
 class PartyMixin:
@@ -67,10 +66,11 @@ class PartyMixin:
             self.say(f"  Party: {why} - this stage runs with the party it has", "warn")
 
     def close_pulldown(self, name):
-        """Close it on `name` (the party already picked: pressing it changes nothing)."""
+        """Close it on `name` (the party already picked: pressing it changes nothing), else with
+        the party button (tested 2026-12-28; a tap beside the list doesn't close it)."""
         if self.pulldown_items():
             if not (name and self.pick_item(name)):
-                self.tap(OUTSIDE)
+                self.press(self.team_el(), "Party")
             self.wait_for(lambda: not self.pulldown_items(), 3)
 
     def read_parties(self):

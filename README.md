@@ -256,6 +256,10 @@ the tick on Genesis Hard switches all of it off and on without losing them.
 **Teams:** the party in **Options** plays everything done on auto. Genesis Hard can have another one, picked
 on its page.
 
+**Scan teams** (next to the team menus here and on Daily) reads the names of all your teams for those menus.
+Open a team screen in the game first: tap any stage. It opens the team list, scrolls through it and closes it
+again; it doesn't go to other screens and doesn't change your team. Scan again after renaming a team.
+
 **The list:** the pencil renames an event on your PC, the star makes it a favourite (farmed first), and
 **⋯** moves it or hides it (not farmed while it's hidden). Drag an event to put the list in your own order.
 A new event says **New** and isn't farmed until you set it up; My Day says how many there are. An event
