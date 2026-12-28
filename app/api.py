@@ -1667,9 +1667,41 @@ class Api(EditorMixin, DevMixin):
             self._s["parties"] = [n for n in names if isinstance(n, str)]
             self._s.save()
 
+    def _teams_work(self, r):
+        """3.1.1: every team's name, off the team screen that's open in the game (team_scan)."""
+        import team_scan
+        c = self._common(r)
+        try:
+            names = team_scan.TeamScan(log=c["log"], stop=r.stop, status=r.set_status).scan()
+        except RuntimeError as e:   # not on a team screen, or no game: it says what to do
+            raise Failed(str(e))
+        old = [p for p in self._s.get("parties") or [] if isinstance(p, str)]
+        self._got_parties(names)
+        r.log("Teams: " + ", ".join(names))
+        for name, where in self._team_picks().items():
+            if name not in names:
+                r.log(f"{name} isn't in the game any more, but it's still picked for "
+                      f"{', '.join(where)}: pick another team there", "warn")
+        new = [n for n in names if n not in old]
+        return (f"{len(names)} team{'s' * (len(names) != 1)} read" +
+                (f", {len(new)} new" if old and new else "") + ".")
+
+    def _team_picks(self):
+        """{team: [where it's picked]} for the teams picked on Box events and Daily."""
+        out = {}
+        picks = [("Box events", self._box.party()), ("Genesis Hard", self._box.genesis_party())]
+        picks += [(s.get("name") or s.get("title") or "a Daily stage", self._daily.party(s["key"]))
+                  for s in self._daily.specs()]
+        for where, name in picks:
+            if name and name != KEEP:
+                out.setdefault(name, []).append(where)
+        return out
+
     # ----- run one thing now -----
     def run(self, kind, script=None, runs=0):
         """Start one farm on its own (a page's yellow button)."""
+        if kind == "team_scan":   # "Scan teams": the team screen has to be open in the game
+            return self._runner.start("team_scan", "Team scan", self._teams_work)
         if kind == "daily_read":
             rows = [dict(s) for s in self._daily.specs()]
             return self._runner.start("daily", "Daily: reading",
