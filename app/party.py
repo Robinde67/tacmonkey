@@ -95,21 +95,23 @@ class PartyMixin:
         return list(self.parties)
 
     def pick_item(self, name):
-        """In the open pulldown: scroll until the row named `name` shows, press it."""
+        """In the open pulldown: scroll until the row named `name` shows, press it. It looks
+        where the list stands, then after each scroll - also the last one, to the very end."""
         anchor = None
-        for step in range(7):
+        for step in range(8):
             hit = next((e for _, e in self.pulldown_items()
                         if e["text"].strip() == name and 0.15 < e["y"] < 0.95), None)
             if hit:
                 self.press(hit, name)
                 return True
+            if step == 7:   # looked at the end too: it isn't in the list
+                return False
             anchor = anchor or next((e for e in self.elements() if e["top"]
                                      and PULL_LIST in e["path"]), None)
             if not anchor:
                 return False
             self.send(f"scroll {anchor['x']:.4f} {anchor['y']:.4f} {1 - step / 6:.3f}")
             self.sleep(0.4)
-        return False
 
     def set_party(self, name):
         """On a team screen: make `name` the party (nothing to do when it already is)."""
