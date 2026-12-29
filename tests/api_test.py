@@ -1762,6 +1762,56 @@ def _shared(name):
     return out.read_bytes()
 
 
+def t_a_shared_script_keeps_its_button_names():
+    """3.1.2: every name the app lets you type comes in again ("ar!" was refused as unsafe); a path
+    or a name Windows can't use doesn't."""
+    import io
+    import zipfile
+
+    import cv2
+    import numpy as np
+    import script_share
+    import script_store
+    a = fresh()
+    names = ["ar", "ar!_2", "ar!_3", "!go", "50% (x2) & more", "it's #1", "try again"]
+    src = script_store.script_dir("Odd names")
+    src.mkdir(parents=True, exist_ok=True)
+    for n in names:
+        assert a._cz_name("Odd names", n, None) == (n, None)
+        cv2.imwrite(str(src / f"{n}.png"), np.random.randint(0, 255, (20, 40, 3), np.uint8))
+    (src / "script.json").write_text(json.dumps({
+        "use": [f"Odd names/{n}" for n in names], "order": ["ar!", "try again", "ar"],
+        "steps": {"ar!_2": "ar!", "ar!_3": "ar!"}, "options": {"ar!": ["top"]}}), encoding="utf-8")
+    (src / script_share.SPOTS_FILE).write_text('{"ar!": [0.5, 0.25]}', encoding="utf-8")
+    raw, made = _shared("Odd names"), []
+    try:
+        file = DATA / "odd.tacscript"
+        file.write_bytes(raw)
+        new, n, _ = script_share.import_script(file)
+        made.append(new)
+        assert n == len(names) and {f.stem for f in script_store.script_dir(new).glob("*.png")} == set(names)
+        assert script_store.step_map(new) == {"ar!_2": "ar!", "ar!_3": "ar!"}
+        assert script_store.priority_order(new)[:3] == ["ar!", "try again", "ar"]
+        assert script_store.step_options(new)["ar!"] == {"top"}
+        assert list(script_share.load_spots(new)["ar!"]) == [0.5, 0.25]
+        before = set(script_store.list_scripts())
+        for bad in ("../x", "..\\x", "a/b", "C:x", ".hidden", "a>b", 'a"b', "a\n", "", " x", "x" * 200):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr("manifest.json", json.dumps({"format": 1, "name": "Bad", "images": {bad: {}}}))
+                z.writestr(f"images/{bad}.png", (src / "ar.png").read_bytes())
+            file.write_bytes(buf.getvalue())
+            try:
+                made.append(script_share.import_script(file)[0])
+                raise AssertionError(f"took {bad!r}")
+            except script_share.ShareError as e:
+                assert "can't use" in str(e), e
+        assert set(script_store.list_scripts()) == before
+    finally:
+        for n in ["Odd names", *made]:
+            shutil.rmtree(script_store.script_dir(n), ignore_errors=True)
+
+
 def t_the_two_battle_settings():
     a = fresh()
     v = a.settings_view()
