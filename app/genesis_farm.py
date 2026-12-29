@@ -21,6 +21,7 @@ import re
 import sys
 import threading
 import time
+from collections import Counter
 
 import app_config
 import battle
@@ -809,6 +810,7 @@ class GenesisFarm(ModClient):
                 self.press(ok)
                 if not did_skip:
                     self.log(f"  {key}: skipping {n}x")
+                self.skips = n or self.skips   # what the stats count as its runs
                 did_skip = True
                 skipped_at = time.time()
                 self.state_left("skipdialog", 3)
@@ -865,26 +867,74 @@ class GenesisFarm(ModClient):
 
     def reward_shards(self, els):
         """(name, count) for the unit shards (and, on Extra stages, Diagram Pieces) on the
-        rewards screen; None while its drop list isn't there to read."""
-        node = next((e for e in els if "itemlist" in e["path"] and e["path"].endswith("dropitem")), None)
-        if not node:
+        rewards screen; None while its drop list isn't there to read.
+
+        The game makes only the rows near the view (about 10, 7 of them in view) and hands them
+        on as the list scrolls: a skip with more kinds of loot has to be read at its end too, and
+        in between when the two reads don't meet."""
+        if not self.reward_node(els):
             return None
-        reply = self.send(f"items {node['x']:.3f} {node['y']:.3f}", timeout=10)
-        out = []
-        for chunk in reply.split(" ||| ")[1:]:
+        rows, found = self.reward_page(els)
+        shown = sum(1 for e in els if e["top"] and self.is_reward(e))
+        if len(rows) > shown:
+            for v in (1, 1 / 3, 2 / 3):
+                more, drops = self.scrolled_page(v)
+                if not more:
+                    self.log("  (the rest of the rewards list couldn't be read - "
+                             "shards may be missing)")
+                    break
+                found |= drops   # the most of each seen at once: a row in two reads counts once
+                if v == 1 and rows & more:
+                    break        # the start and the end meet: that was all of it
+        return [(name, n) for (name, n, _row), times in found.items() for _ in range(times)]
+
+    @staticmethod
+    def is_reward(e):
+        return "itemlist" in e["path"] and e["path"].endswith("dropitem")
+
+    def reward_node(self, els):
+        """A drop to point the mod at: one in view, else any."""
+        drops = [e for e in els if self.is_reward(e)]
+        return next((e for e in drops if e["top"]), drops[0] if drops else None)
+
+    def scrolled_page(self, v):
+        """reward_page with the list moved to v (0 its start, 1 its end). A popup that opened on
+        top is closed and the page read again."""
+        for _ in range(3):
+            node = self.reward_node(self.elements())
+            if node:
+                self.send(f"scroll {node['x']:.3f} {node['y']:.3f} {v:.3f}")
+                rows, drops = self.reward_page(self.settled(2.0))
+                if rows:
+                    return rows, drops
+            if not self.dismiss_popup():
+                self.sleep(0.3)
+        return set(), Counter()
+
+    def reward_page(self, els):
+        """The rows the drop list holds now: (all of them as a set, a Counter of the shards as
+        (name, count, row))."""
+        node = self.reward_node(els)
+        reply = self.send(f"items {node['x']:.3f} {node['y']:.3f}", timeout=10) if node else ""
+        rows, out = set(), Counter()
+        for chunk in (reply or "").split(" ||| ")[1:]:
+            row = re.search(r"\bm_Index=(\d+)", chunk)   # which drop of the list it shows
+            row = row.group(1) if row else ""
+            t = self.texts(chunk)
+            what = re.search(r"\bname=([^,<>]+)", chunk)
+            rows.add((what.group(1) if what else " ".join(t), row))
             m = re.search(r"name=([^,<>]+?)(?:'s|’s)? Soul Shard\s*(?:<[^>]*>\s*)*,type=UnitPiece", chunk)
             if not m and self.mode == "extra":
                 m = re.search(r"name=([^,<>]+ Diagram Piece)\s*(?:<[^>]*>\s*)*,type=ItemPiecePiece", chunk)
             if m:
                 # labels read e.g. "*", "3", "(Owned: 49)" - the count sits right before "(Owned"
-                t = self.texts(chunk)
                 n = next((int(t[i - 1]) for i in range(1, len(t))
                           if t[i].startswith("(Owned") and t[i - 1].isdigit()), None)
                 name = m.group(1)
                 if self.mode == "extra" and not name.endswith("Diagram Piece"):
                     name += " Soul Shard"   # elemental shards: "Thunder Soul Shard", not "Thunder"
-                out.append((name, n if n is not None else 1))
-        return out
+                out[name, n if n is not None else 1, row] += 1
+        return rows, out
 
     def farm_stage(self, st):
         key = st["stage"] if self.mode == "hard" else f"EX {st['stage']}"
@@ -932,6 +982,8 @@ class GenesisFarm(ModClient):
             self.play_stage(self.day_key(st), key, most,
                             lambda: self.on_map() and not self.popup_title(), want=want)
             return
+        # an EX stage has one attempt a day, a Hard one what's left of its 3
+        self.skips = max(1, att[1] - att[0]) if att else SKIPS if self.mode == "hard" else 1
         got, skipped = self.skip_stage(key)
         self.note_done(st, att[1] if att else SKIPS)   # skipped, or no attempts left
         if not skipped:

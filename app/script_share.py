@@ -23,7 +23,9 @@ SHARE_EXT = ".tacscript"   # a zip: manifest.json + images/<name>.png
 SHARE_FORMAT = 1
 SHARE_MAX_IMAGES = 400
 SHARE_MAX_IMAGE_BYTES = 5_000_000
-SHARE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.\-]{0,80}$")
+# a button name a file may bring: whatever the app lets you type (web_editor BAD_NAME: "ar!" is
+# fine), so an exported script can always be imported again - and never a path or an odd character
+SHARE_NAME = re.compile(r'(?![ .])[^\\/:*?"<>|\x00-\x1f\x7f-\U0010ffff]{1,120}\Z')
 
 
 class ShareError(Exception):
@@ -156,7 +158,8 @@ def import_script(path, name=None):
             for img_name, meta in listed.items():
                 if not isinstance(img_name, str) or not SHARE_NAME.match(img_name) or \
                         not isinstance(meta, dict) or img_name in decoded:
-                    raise ShareError(f"Unsafe image name in the script file: {img_name!r}")
+                    raise ShareError("The script file has a button name TACMonkey can't use: "
+                                     f"{str(img_name)[:80]!r}")
                 try:
                     info = z.getinfo(f"{folder_name}/{img_name}.png")
                 except KeyError:
