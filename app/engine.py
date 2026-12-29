@@ -24,11 +24,7 @@ def on():
     env = os.environ.get("TACMONKEY_ENGINE")
     if env in ("0", "1"):
         return env == "1"
-    try:
-        d = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
-        return bool(d.get(KEY, True)) if isinstance(d, dict) else True
-    except (OSError, ValueError):
-        return True
+    return bool(app_config.read_dict(SETTINGS_FILE).get(KEY, True))
 
 
 def recorder(farm, name):

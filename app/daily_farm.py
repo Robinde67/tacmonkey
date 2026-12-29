@@ -537,8 +537,7 @@ class DailyFarm(VcrFarm):
             end = (self.navigator.screens.get(here) or {}).get("back") if here else None
             if end and not end.startswith("@"):
                 btn = self.navigator.find_step(end, run.screen.els)
-            btn = btn or next((e for end in ("/back", "/Back", "Btn_Close", "/close", "/btn_close")
-                               for e in run.screen.usable() if e["path"].endswith(end)), None)
+            btn = btn or F.first_end(run.screen.usable(), F.BACK_ENDS)
             if not btn:
                 run.fail("the banner opened a screen with no Back")
             run.press(btn, OTHER, "Back")

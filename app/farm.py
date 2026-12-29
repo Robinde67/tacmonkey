@@ -255,11 +255,7 @@ capture, game_frame, find_button = steady(capture), steady(game_frame), steady(f
 
 def mod_list():
     """The mod's list of what's on screen ([] when it can't be read)."""
-    try:
-        els = json.loads(gamewin.mod_send("list", timeout=5.0) or "[]")
-        return [e for e in els if isinstance(e, dict) and "path" in e]
-    except (ValueError, TypeError):
-        return []
+    return [e for e in gamewin.screen_list() or [] if isinstance(e, dict) and "path" in e]
 
 
 class Stuck:
@@ -335,7 +331,7 @@ def stat_run(since, n, step=None):
     return now
 
 
-def thrown_out(way, say, show, stop, pause):
+def thrown_out(way, say, show, stop):
     """The game is at its title screen: wait out the daily reset, then the script's own way back
     (way(), a chore). Returns why the script stops, or None: it can carry on."""
     say("The game is back at its title screen")
@@ -770,7 +766,7 @@ def run(max_runs=None, log=print, stop=None, pause=None, on_status=None, act_swi
                     (title_checked := time.time()) and way_back.at_title():
                 # 2.8: thrown out - no picture of the script's will ever come up here
                 backs += 1
-                reason = thrown_out(way if backs <= WAYS_BACK else None, say, show, stop, pause)
+                reason = thrown_out(way if backs <= WAYS_BACK else None, say, show, stop)
                 last_action = time.time()
                 repeat_button, warned = None, False
             elif not_yet:

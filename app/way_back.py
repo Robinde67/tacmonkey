@@ -5,11 +5,11 @@ daily reset. Every farm uses these through GenesisFarm (mind_reset, back_on_trac
 At 00:00 GMT the game says "A new day has begun. Returning to the title screen." (its
 NetworkErrorWindow, with only an OK) and drops whatever was on. Seen 2026-12-20: a script sat on
 that message for five hours."""
-import json
 import re
 
 import gamewin
 import unattended
+from mod_client import ok_json
 
 # message boxes: they say something and have one button. With a second button there's a choice
 # (which may cost something), and that's never made here
@@ -35,22 +35,14 @@ def message_text(btn, send=None):
 
 def root_text(root, send=None):
     """Everything a window says ("" when the mod can't read it)."""
-    r = (send or gamewin.mod_send)(f"texts {root}")
-    try:
-        text = json.loads(r[3:]) if r and r.startswith("ok ") else ""
-    except ValueError:
-        text = ""
+    text = ok_json((send or gamewin.mod_send)(f"texts {root}")) or ""
     return re.sub(r"\s*\|\s*(OK|ＯＫ)$", "", re.sub(r"\s+", " ", str(text))).strip()
 
 
 def at_title(els=None):
     """The game shows its title screen (asked through the mod)."""
     if els is None:
-        reply = gamewin.mod_send("list", timeout=5.0)
-        try:
-            els = json.loads(reply) if reply else None
-        except ValueError:
-            els = None
+        els = gamewin.screen_list()
     return isinstance(els, list) and any(TITLE in str(e.get("path")) for e in els
                                          if isinstance(e, dict))
 

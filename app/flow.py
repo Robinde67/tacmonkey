@@ -90,23 +90,18 @@ def text(*texts, exact=True, usable=True):
     return check
 
 
+# a screen's generic way out: its Back, else a close (first one found, in this order)
+BACK_ENDS = ("/back", "/Back", "Btn_Close", "/close", "/btn_close")
+
+
+def first_end(els, ends):
+    """The first of these elements whose path ends with ends[0], else with ends[1] ..., or None."""
+    return next((e for end in ends for e in els if e["path"].endswith(end)), None)
+
+
 def gone(check):
     """Matches while `check` doesn't (a loading list gone, a window closed)."""
     return lambda s: None if check(s) else True
-
-
-def all_of(*checks):
-    """All of them match; the match is the first one's."""
-    def check(s):
-        got = [c(s) for c in checks]
-        return got[0] if all(got) else None
-    return check
-
-
-def any_of(*checks):
-    def check(s):
-        return next((m for m in (c(s) for c in checks) if m), None)
-    return check
 
 
 def inside(check, *parts, up=1):

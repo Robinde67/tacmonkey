@@ -122,6 +122,16 @@ def load_map():
     return screens, {**d.get("dialogs", {}), **DIALOGS}
 
 
+def dialog_on(els, dialogs):
+    """(name, safe button) of a known dialog on top, or None."""
+    for name, d in dialogs.items():
+        if any(d["marker"] in e["path"] for e in els if e.get("top")):
+            btn = next((e for e in els if e.get("top") and e.get("on")
+                        and e["path"].endswith(d["safe"])), None)
+            return name, btn
+    return None
+
+
 class Navigator:
     """Uses a farm object for the mod (GenesisFarm / BoxFarm: elements, press, tap, sleep,
     wait_for, dismiss_popup)."""
@@ -160,12 +170,7 @@ class Navigator:
 
     def dialog(self, els):
         """(name, safe button) of a known dialog on top, or None."""
-        for name, d in self.dialogs.items():
-            if any(d["marker"] in e["path"] for e in els if e.get("top")):
-                btn = next((e for e in els if e.get("top") and e.get("on")
-                            and e["path"].endswith(d["safe"])), None)
-                return name, btn
-        return None
+        return dialog_on(els, self.dialogs)
 
     # ---------- moving ----------
     def press_step(self, step, els=None):
@@ -223,13 +228,10 @@ class Navigator:
             return self.press_step(s["forward"], els)
         if s.get("back") and self.press_step(s["back"], els):
             return True
-        for end in ("/back", "/Back", "Btn_Close", "/close", "/btn_close"):
-            btn = next((e for e in els if e.get("top") and e.get("on")
-                        and e["path"].endswith(end)), None)
-            if btn:
-                self.f.press(btn, "Back")
-                return True
-        return False
+        btn = F.first_end([e for e in els if e.get("top") and e.get("on")], F.BACK_ENDS)
+        if btn:
+            self.f.press(btn, "Back")
+        return bool(btn)
 
     def go(self, target, tries=16):
         """Get to the target screen from wherever the game is. RuntimeError if it can't."""
@@ -454,11 +456,8 @@ class Navigator:
                 btn = self.find_step(end, s.els)
                 if btn:
                     return {**btn, "here": here, "missing": missing}
-            for end in ("/back", "/Back", "Btn_Close", "/close", "/btn_close"):
-                btn = next((e for e in s.usable() if e["path"].endswith(end)), None)
-                if btn:
-                    return {**btn, "here": here, "missing": missing}
-            return None
+            btn = F.first_end(s.usable(), F.BACK_ENDS)
+            return {**btn, "here": here, "missing": missing} if btn else None
 
         def back_act(run, m):
             if m.get("missing"):
@@ -523,8 +522,7 @@ class Navigator:
             seen.pop("unknown", None)
             if self.unknown_popup(run.screen.els):
                 return
-            btn = next((e for end in ("/back", "/Back", "Btn_Close", "/close", "/btn_close")
-                        for e in run.screen.usable() if e["path"].endswith(end)), None)
+            btn = F.first_end(run.screen.usable(), F.BACK_ENDS)
             if btn:
                 run.press(btn, UNKNOWN, "Back")
 

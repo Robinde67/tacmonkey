@@ -2,6 +2,7 @@
 the error log - and OpenCV / numpy, loaded the first time they're used.
 """
 
+import json
 import os
 import sys
 import time
@@ -32,9 +33,11 @@ def _numpy():
 
 cv2 = _Lazy(_cv2)
 np = _Lazy(_numpy)
-VERSION = "3.1.2"     # TACMonkey release (the setup and the window show it)
+VERSION = "3.1.3"     # TACMonkey release (the setup and the window show it)
 MOD_VERSION = "1.3.6"  # TAC Auto Tap version shipped with this release (release/build.py checks it)
 WINDOW_TITLE = "The Alchemist Code"
+# where releases and live data come from: the repo's address now, then the one before it moved
+REPOS = ("atlasone514-beep/tacmonkey", "MohammedEmad638/tacmonkey")
 # 2.9: where the farm stats go (stats.py). A publishable key, made to sit in an app: it can add rows
 # and nothing else (docs/stats-supabase.sql).
 STATS_URL = "https://ybiloricyhzuxadnnjsj.supabase.co"
@@ -51,6 +54,17 @@ else:
     APP_DIR = RES_DIR = Path(__file__).parent
 if os.environ.get("TACMONKEY_DATA"):   # tests and the 2.0 page bridge: someone else's data folder
     APP_DIR = Path(os.environ["TACMONKEY_DATA"])
+
+
+def read_dict(path):
+    """A JSON file's dict; {} when the file is missing, unreadable or holds something else."""
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
 BUTTON_DIR = APP_DIR / "buttons"
 REF_FILE = BUTTON_DIR / "_ref_width.json"   # frame width each template was grabbed at
 SCRIPTS_DIR = APP_DIR / "scripts"  # one folder per extra script (see load_templates)
@@ -64,7 +78,6 @@ COLOR_TOL = 14          # max mean colour difference (0-255) between an image an
 SCAN_INTERVAL = 0.25    # seconds between scans
 CLICK_COOLDOWN = 2.0    # seconds before the same button can be clicked again
 STALL_WARNING = 30      # warn if nothing matched for this many seconds
-TOPMOST_BUTTONS = {"01", "10"}  # click the highest match (newest quest / act is at the top)
 QUEST_BUTTON = "01"
 DONE_MARKER, BACK_MARKER = "x_quest_done", "x_back"
 COUNT_BUTTON = "09"  # default run counter (number prefix); each script can pick its own

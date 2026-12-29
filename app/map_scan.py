@@ -9,9 +9,11 @@ finds where each node is (probe hits ".../content(Clone)/top|bottom/icon", inspe
 Uses a farm object for the mod (genesis_farm.GenesisFarm or a subclass): send, probe, inspect,
 tap, press, sleep, wait_for, elements, texts.
 """
-import json
 import re
 import time
+
+from event_scan import read_droplist
+from mod_client import ok_json
 
 MAP = "QuestEventMap"          # in the map screen's paths (GenesisQuestEventMap)
 TOP = "QuestEventTop"          # the event's page with QUEST (GenesisQuestEventTop)
@@ -26,8 +28,6 @@ ATTEMPTS = re.compile(r"(\d+)\s*/\s*(\d+)")
 MODE_PIC = {"Normal": "btn_scenario_normal", "Hard": "btn_scenario_hard",
             "Extra": "btn_scenario_extra"}
 DIFFICULTY = {"Normal": ("Normal",), "Hard": ("Elite", "Hard"), "Extra": ("Extra",)}
-# a name may hold a tag from the game's text: "Ais Wallenstein Soul Shard <br>"
-LOOT_RE = re.compile(r"[<,{]iname=([^,>]+),name=((?:[^,<>]|<[^>]*>)*),type=([^,>]+)")
 ARCHIVE = "EventQuestLibrary"  # the Event Archives (navigator's "archive")
 ARCHIVE_TAB_END = "window/tab/tab_event4"   # its Boss Battle Quest tab
 UNLOCK_POPUP = "QuestArchiveOpenPopup"       # its Confirm Unlock dialog
@@ -63,6 +63,9 @@ class Unavailable(RuntimeError):
         self.why = why
 
 
+NODE_ID = re.compile(r"iname=(QE_[A-Za-z0-9_]+|[A-Z][A-Z0-9_]*QE[A-Z0-9_]*)")   # on a map's node
+
+
 def norm_name(s):
     return " ".join(s.replace("\xa0", " ").split()).casefold()
 
@@ -96,16 +99,6 @@ def event_names(name=None, quests=()):
         t = re.split(r" - |\s+\[", q.get("title") or "")[0].strip()
         if t and t not in out:
             out.append(t)
-    return out
-
-
-def parse_loot(reply):
-    out = []
-    for m in LOOT_RE.finditer(reply or ""):
-        name = re.sub(r"<[^>]*>", "", m.group(2)).replace("\xa0", " ").strip()   # "<br>" etc.
-        item = {"iname": m.group(1), "name": name, "type": m.group(3)}
-        if item not in out:
-            out.append(item)
     return out
 
 
@@ -234,6 +227,11 @@ class MapScanner:
             out = [n for n in out if n["difficulty"] in want or n["name"].startswith(tab)]
         return out
 
+    def node_id(self, spot):
+        """The quest id of the node at this spot, or None."""
+        m = NODE_ID.search(self.f.inspect(spot) or "")
+        return m.group(1) if m else None
+
     def node_spots(self, step=0.03):
         """{quest iname: (x, y)} for the nodes on screen: probe a grid over the map, group the
         node hits, inspect each group's middle to name it."""
@@ -257,10 +255,9 @@ class MapScanner:
             x = sum(p[0] for p in g) / len(g)
             y = sum(p[1] for p in g) / len(g)
             for px, py in [(x, y)] + g[:3]:
-                m = re.search(r"iname=(QE_[A-Za-z0-9_]+|[A-Z][A-Z0-9_]*QE[A-Z0-9_]*)",
-                              self.f.inspect((px, py)))
-                if m:
-                    spots.setdefault(m.group(1), (round(px, 4), round(py, 4)))
+                iname = self.node_id((px, py))
+                if iname:
+                    spots.setdefault(iname, (round(px, 4), round(py, 4)))
                     break
         return spots
 
@@ -289,13 +286,18 @@ class MapScanner:
     def open_stage(self, node, spot, wait=8):
         """Tap a node; True once the stage popup naming it is up (within `wait` s). Brackets
         don't count: the popup's text comes back without its closing "]" ("... [Hard" for
-        "... [Hard]")."""
-        self.f.tap(spot)
+        "... [Hard]"). A title several stages share doesn't tell them apart: then the node's own
+        id has to be this stage's before it's tapped (False: search the map)."""
         want = node["name"].split()[-1] if node.get("name") else ""
         flat = lambda s: " ".join(re.sub(r"[\[\]]", " ", s or "").split())
         # a repeated title got the stage's name added by the scan ("... - Hard (Hard Stage 2)"):
         # the popup shows the game's own title
-        base = re.sub(r"\s+(\([^()]*\)|#\d+)$", "", node.get("title") or "")
+        title = node.get("title") or ""
+        base = re.sub(r"\s+(\([^()]*\)|#\d+)$", "", title)
+        if base != title and node.get("iname") and not self.f.wait_for(
+                lambda: self.node_id(spot) == node["iname"], 1.5):
+            return False
+        self.f.tap(spot)
 
         def up():
             title = self.popup_title()
@@ -323,28 +325,17 @@ class MapScanner:
 
     def read_loot(self):
         """With the stage popup up: the magnifier (Quest Details), its Loot, then close."""
-        opened = False
         for _ in range(4):
             self.f.sleep(0.8)
             if "QuestDetail" in self.f.probe(OUTSIDE):
-                opened = True
                 break
             self.f.tap(INFO)
             if self.f.wait_for(lambda: "QuestDetail" in self.f.probe(OUTSIDE), 4):
-                opened = True
                 break
-        if not opened:
+        else:
             return []
         self.f.sleep(0.8)
-        self.f.send("scroll 0.5 0.5 0")
-        self.f.sleep(1.0)
-        loot = []
-        for _ in range(3):
-            loot = parse_loot(self.f.send("itemsof droplist", timeout=12))
-            if loot:
-                break
-            self.f.sleep(1.0)
-        return loot
+        return read_droplist(self.f)[0]
 
     def banner_name(self):
         """The event's name from the map's banner ("Scavengers of Time and Space" over "HARD"),
@@ -699,7 +690,11 @@ class MapScanner:
                      f"spent today, {owned - 1:,} left)")
         else:
             self.log(f"Unlocked {name} with today's free unlock (24 hours)")
-        opened = lambda: (self.on_unlock and self.on_unlock(paid), "unlocked")[1]  # noqa: E731
+
+        def opened():
+            if self.on_unlock:
+                self.on_unlock(paid)
+            return "unlocked"
         # the game says it's open: its OK (a game notice) closes it
         for _ in range(10):
             self.f.sleep(1.0)
@@ -729,11 +724,7 @@ class MapScanner:
         gems, and the archive screen says 1+ are owned. What they said is logged when that can't
         be read: it's never guessed. (Needs the mod's "texts", TAC Auto Tap 1.3.3+.)"""
         def texts(name):
-            r = self.f.send(f"texts {name}(Clone)") or ""
-            try:
-                return str(json.loads(r[3:])) if r.startswith("ok ") else ""
-            except ValueError:
-                return ""
+            return str(ok_json(self.f.send(f"texts {name}(Clone)")) or "")
         if name in (self.spend.names() or ()):   # an unlock lasts 24 hours: never pay twice
             return None, f"one {ACCESS} was already spent on it today"
         if self.spend.left() <= 0:

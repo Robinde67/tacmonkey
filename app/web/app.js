@@ -30,21 +30,20 @@ const PAGES = [["today", "My Day"], ["scripts", "Scripts"], ["box", "Box events"
 const SET_TABS = [["general", "General"], ["leaves", "Leaves"], ["buttons", "Buttons"], ["health", "Health"]];
 const OLD_PAGES = {ex: "box", leaves: "settings", buttons: "settings", vcr: null};   // saved by 2.5.2 and before
 const S = {page: "scripts", seq: 0, poll: {state: "idle"}, data: {}, pics: null, search: "", shopSearch: "", shopShow: "all",
-  info: {}, setTab: "general", fresh: new Set(), stale: false, busyLoad: false, boxEv: null, boxHid: false, boxGen: false, ren: null, go: null};
+  info: {}, setTab: "general", busyLoad: false, boxEv: null, boxHid: false, boxGen: false, ren: null, go: null};
 
 /* ---------- small pieces ---------- */
 const dayName = () => { const n = (S.data.today && S.data.today.name) || S.info.day || "My day"; return n === "My day" ? "My Day" : n; };
-const qBtn = html => S.info.queue ? html : "";   // the task queue is held out of 2.0 for now (api.QUEUE)
 const tg = (act, on, label, extra = "") => `<button class="opt" data-act="${act}" ${extra}><span class="tg" role="switch" aria-checked="${!!on}"></span>${label}</button>`;
 const runsStep = v => { const b = (d, t) => `<button data-act="runs" data-d="${d}" aria-label="${d > 0 ? d + " more" : -d + " fewer"}">${t}</button>`;
   return `<span class="step">${b(-5, "−5")}${b(-1, "−1")}<input data-in="runs" inputmode="numeric" value="${v || "∞"}" aria-label="Runs">${b(1, "+1")}${b(5, "+5")}</span>`; };
 const stepper = (act, v, blank = "") => `<span class="step"><button data-act="${act}" data-d="-1" aria-label="Less">−</button><input data-in="${act}" inputmode="numeric" value="${v == null || v === "" ? blank : esc(v)}" aria-label="Value"><button data-act="${act}" data-d="1" aria-label="More">+</button></span>`;
 function row(o) {
-  const tag = "div";   // a div even when clickable: rows can hold their own buttons (Retry, ↑ ↓)
-  return `<${tag} class="row ${o.act ? "click" : ""} ${o.cls || ""}" ${o.act ? `role="button" tabindex="0" data-act="${o.act}" data-k="${esc(o.k)}"` : ""}${o.full ? ` title="${esc(o.full)}"` : ""}>` +
+  // a div even when clickable: rows can hold their own buttons (Retry, ↑ ↓)
+  return `<div class="row ${o.act ? "click" : ""} ${o.cls || ""}" ${o.act ? `role="button" tabindex="0" data-act="${o.act}" data-k="${esc(o.k)}"` : ""}${o.full ? ` title="${esc(o.full)}"` : ""}>` +
     `<span class="pos">${o.pos}</span><i class="bar" style="background:var(--${o.c || "off"})"></i>` +
     `<div style="min-width:0"><div class="t">${o.t}</div><div class="d"${o.tip ? ` title="${esc(o.tip)}"` : ""}>${o.d || ""}</div></div>` +
-    `<div class="tm">${o.extra || ""}${o.tm != null || o.sm ? `<span class="stack">${o.tm ?? ""}${o.sm ? `<small>${o.sm}</small>` : ""}</span>` : ""}</div></${tag}>`;
+    `<div class="tm">${o.extra || ""}${o.tm != null || o.sm ? `<span class="stack">${o.tm ?? ""}${o.sm ? `<small>${o.sm}</small>` : ""}</span>` : ""}</div></div>`;
 }
 function msgs(list, title) {
   const m = (list || []).map(e => `<div class="msg ${e.tag || ""}"><time>${hm(e.t)}</time><span>${esc(bare(e.text))}</span></div>`).join("");
@@ -91,19 +90,20 @@ async function go(page) {
 
 /* ---------- drawing ---------- */
 function draw() {
-  $("#nav").innerHTML = PAGES.filter(([k]) => (k !== "dev" || S.info.dev) && (k !== "today" || S.info.queue))
+  $("#nav").innerHTML = PAGES.filter(([k]) => k !== "dev" || S.info.dev)
     .map(([k, n]) => `<button data-page="${k}" ${k === S.page || (k === "scripts" && S.page === "customize") ? 'aria-current="page"' : ""}>${k === "today" ? esc(dayName()) : n}</button>`).join("");
   S.page === "settings" ? $("#gear").setAttribute("aria-current", "page") : $("#gear").removeAttribute("aria-current");
   const d = S.data[S.page];
   const keep = [...document.querySelectorAll("#page .scroll, #page .units")].map(e => e.scrollTop);
   const focus = document.activeElement && document.activeElement.id;
-  const at = S.page === "box" && document.activeElement && document.activeElement.closest("#page [data-act]");
-  const back = at && `[data-act="${at.dataset.act}"]` + (at.dataset.k != null ? `[data-k="${CSS.escape(at.dataset.k)}"]` : "");
+  const at = (S.page === "box" || S.bxs) && document.activeElement && document.activeElement.closest("#page [data-act]");
+  const back = at && `#page [data-act="${at.dataset.act}"]` + ["k", "ev"].map(n => at.dataset[n] != null ? `[data-${n}="${CSS.escape(at.dataset[n])}"]` : "").join("");
+  const nth = back ? [...document.querySelectorAll(back)].indexOf(at) : 0;   // the same button can be in the list and on the page
   S.go = null;
   $("#page").innerHTML = d ? R[S.page](d) : "";
   document.querySelectorAll("#page .scroll, #page .units").forEach((e, i) => { if (keep[i]) e.scrollTop = keep[i]; });
-  if (focus === "search" || focus === "shopsearch" || focus === "ren") { const s = $("#" + focus); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }
-  if (back) $("#page " + back)?.focus({preventScroll: true});
+  if (["search", "shopsearch", "ren", "dpq", "bshq", "bxname"].includes(focus)) { const s = $("#" + focus); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }
+  if (back) document.querySelectorAll(back)[nth]?.focus({preventScroll: true});
   paintTop();
 }
 function paintTop() {
@@ -133,8 +133,8 @@ function paintTop() {
   const f = p.foot || {};
   const what = p.job ? `<b>${esc(p.job)}</b>${p.status ? " · " + esc(p.status) : ""}` : "Nothing running";
   const full = p.job ? p.job + (p.status ? " · " + p.status : "") : "";
-  $("#foot").innerHTML = (S.info.queue ? `<span><b>${f.done || 0}</b> done</span><span><b>${f.out || 0}</b> stopped</span>` +
-    `<span><b>${f.run || 0}</b> running</span><span><b>${Math.max(0, f.later || 0)}</b> to go</span>` : "") +
+  $("#foot").innerHTML = `<span><b>${f.done || 0}</b> done</span><span><b>${f.out || 0}</b> stopped</span>` +
+    `<span><b>${f.run || 0}</b> running</span><span><b>${Math.max(0, f.later || 0)}</b> to go</span>` +
     `<span class="st" title="${esc(full)}">${what}</span><span class="sp"></span><span>TACMonkey ${esc(S.info.version || "")} · mod ${esc(S.info.mod || "")}</span>` +
     `<button id="openlog">Open log</button>`;
 }
@@ -172,7 +172,7 @@ R.today = d => {
     const tm = t.st === "out" ? null : t.took != null ? clock(t.took) : t.st === "later" ? "" : "";
     const sm = t.st === "out" ? "" : t.start || (t.on ? "queued" : "off");
     const extra = t.st === "out" ? `<button class="btn sm red" data-act="retry" data-k="${t.id}" ${busy() ? "disabled" : ""}>Retry</button>`
-      : d.running ? "" : `${t.kind === "chore" ? choreBtns(t) : ""}${oneBtn(t)}<span class="mv">${t.kind === "chore" ? `<button data-act="chsteps" data-k="${esc(t.chore)}" aria-label="Steps of ${esc(t.title)}" title="Its steps">≡</button>` : ""}${limBtn(t)}<button data-act="up" data-k="${t.id}" aria-label="Move up">↑</button><button data-act="down" data-k="${t.id}" aria-label="Move down">↓</button>${t.kind === "script" || t.kind === "chore" ? `<button data-act="rm" data-k="${t.id}" aria-label="Remove from My Day">×</button>` : ""}</span>`;
+      : d.running ? "" : `${t.kind === "chore" ? choreBtns(t) : ""}${oneBtn(t)}<span class="mv">${t.kind === "chore" ? `<button data-act="chsteps" data-k="${esc(t.chore)}" aria-label="Steps of ${esc(t.title)}" title="Its steps">≡</button>` : t.events ? `<button data-act="bxset" data-k="${esc(t.id)}" aria-label="Events of ${esc(t.title)}" title="Its events">≡</button>` : ""}${limBtn(t)}<button data-act="up" data-k="${t.id}" aria-label="Move up">↑</button><button data-act="down" data-k="${t.id}" aria-label="Move down">↓</button>${t.kind === "script" || t.kind === "chore" || t.events ? `<button data-act="rm" data-k="${t.id}" aria-label="Remove from My Day">×</button>` : ""}</span>`;
     return row({act: d.running ? null : t.kind === "daily" ? "qdaily" : "qtick", k: t.id, pos, t: esc(t.title), tip: t.st === "out" || t.st === "stopped" || t.part ? t.note : "",
       d: esc(t.st === "out" || t.st === "stopped" || t.part ? t.note || t.detail : t.detail + (t.own_mins && !(t.kind === "script" && !t.runs) ? ` · stops after ${t.mins} min` : "")),
       tm, sm, c, extra, cls: (t.st === "run" ? "run " : "") + (t.st === "out" ? "out " : "") + (!ticked ? "skip" : "")});
@@ -199,9 +199,38 @@ R.today = d => {
   const nx = later.length ? `<div class="nx">${later.map((t, k) => `<div class="lbl" ${k ? 'style="margin-top:10px"' : ""}>${k ? "Then" : run ? "Next" : "First"} · task ${on.indexOf(t) + 1}</div><b>${esc(t.title)}</b><span>${esc(t.detail)}</span>`).join("")}</div>` : "";
   return `<main><section class="tower"><div class="th"><span class="dn">${esc(d.name)}${d.running ? "" : `<button class="lnk" data-act="qren" aria-label="Rename ${esc(d.name)}" title="Rename">✎</button>`}</span><span>${d.started ? "started " + d.started : "not started today"}</span></div><div class="scroll">${tower}</div>` +
     `<div class="flag"><span>Then: ${esc(d.ends[d.end])}</span>${d.running ? "" : '<button class="btn sm" data-act="addtask">Add a task</button>'}</div></section>` +
-    `<section class="col">${hero}${gauges}${nx}</section>${msgs(d.messages)}</main>` + choreOv(d) + (S.rep && d.report ? reportOv(d.report) : "") +
+    `<section class="col">${hero}${gauges}${nx}</section>${msgs(d.messages)}</main>` + choreOv(d) + (S.bxs ? boxSetOv(S.bxs) : "") + (S.rep && d.report ? reportOv(d.report) : "") +
     (S.dly && S.data.daily ? dailyOv(S.data.daily, tasks.find(t => t.id === S.dly)) + (S.picker && S.data.daily.picker ? picker(S.data.daily.picker) : "") : "");
 };
+
+/* 3.1.3: a set of box events, a My Day task of its own */
+function boxSetOv(v) {
+  let g = "", list = "";
+  const lock = S.data.today.running ? "disabled" : "";
+  for (const e of v.events) {
+    if (e.group !== g) { g = e.group; list += `<div class="grp"><span>${esc(g)}</span></div>`; }
+    list += row({act: lock ? null : "bxtick", k: e.eid, pos: e.in ? "✓" : "–", t: esc(e.name), d: e.other ? "also in " + esc(e.other) : "",
+      tm: e.on ? e.stages : "", sm: e.on ? `stage${e.stages === 1 ? "" : "s"}` : "not ticked on Box events", c: e.in ? "yel" : "off", cls: e.in ? "" : "skip"});
+  }
+  const n = v.events.filter(e => e.in).length;
+  return `<div class="ovl" data-act="bxbg"><div class="pk bxs" role="dialog" aria-modal="true" aria-label="Events of ${esc(v.name)}"><div class="pkh"><h2>${esc(v.name)}</h2><span>${plural(n, "event")}</span></div>` +
+    `<div class="shf"><label>Name <input class="inp" id="bxname" data-in="bxname" value="${esc(v.typed ?? v.name)}" maxlength="40" autocomplete="off" style="flex:1" ${lock}></label></div>` +
+    `<div class="pkbody" style="grid-template-columns:minmax(0,1fr)"><div class="pkr scroll">${list || '<div class="empty">No box events live.</div>'}</div></div>` +
+    `<div class="pkf"><span class="mut">Each event runs as set up on Box events. Those in a set leave the "Box events" task.</span><span class="sp"></span><button class="btn go" data-act="bxclose">Done</button></div></div></div>`;
+}
+async function bxName() {   // no redraw: the change comes with the press on something else
+  const v = S.bxs;
+  if (v && v.typed != null && v.typed !== v.name) { const n = await call("box_set_name", v.id, v.typed); if (n) { v.name = n.name; const h = $(".bxs h2"); if (h) h.textContent = n.name; } }
+  if (v) delete v.typed;
+}
+CHG.bxname = bxName;
+document.addEventListener("input", e => { if (e.target.id === "bxname" && S.bxs) S.bxs.typed = e.target.value; });
+async function bxClose() { await bxName(); S.bxs = null; S.data.today = await call("today"); draw(); }
+ACT.bxset = async (a, k, d, e) => { e.stopPropagation(); S.bxs = await call("box_set_view", k); draw(); };
+ACT.bxtick = async (a, k) => { const e = S.bxs.events.find(e => e.eid === k), v = await call("box_set_put", S.bxs.id, k, !e.in); if (v && S.bxs) S.bxs = {...v, typed: S.bxs.typed}; draw(); };
+ACT.bxclose = bxClose;
+ACT.bxbg = (a, k, d, e) => { if (e.target === a) bxClose(); };
+document.addEventListener("keydown", e => { if (e.key === "Escape" && S.bxs && !$(".menu") && !$(".ask")) bxClose(); });
 
 /* 2.5.1: a task on its own (you're there: no time limit, not unattended) */
 function oneBtn(t) {
@@ -391,7 +420,7 @@ R.scripts = d => {
     `<div class="ctl">Runs ${runsStep(d.runs)}<span>0 or blank: until you stop it</span>${tg("set", d.act_switch, "Go to the next act", 'data-k="act_switch"')}` +
     `<span class="way" title="At the daily reset or after a lost connection the game goes back to its title screen. A chore that walks from the home screen to this script's quest lets it carry on.">If thrown out <select class="inp" data-in="sway" aria-label="If the game goes back to its title screen" ${lock}><option value="">go home and stop</option>${d.ways.map(w => `<option value="${esc(w.id)}" ${w.id === d.way ? "selected" : ""} ${w.tried ? "" : "disabled"}>play ${esc(w.name)}${w.tried ? "" : " (not tried yet)"}</option>`).join("")}</select></span><span class="sp"></span>` +
     `<button class="btn" data-act="checkbtn" ${lock} title="Score every button picture on the game's screen now (into the messages)">Check buttons</button>` +
-    `${qBtn('<button class="btn" data-act="qscript">Add to queue</button>')}${goBtn("runscript", "Run " + esc(cur))}</div></section>${msgs(d.messages)}</main>`;
+    `<button class="btn" data-act="qscript">Add to queue</button>${goBtn("runscript", "Run " + esc(cur))}</div></section>${msgs(d.messages)}</main>`;
 };
 
 /* Box events (3.1): every event is set up on its own. Left: the events in the order they're farmed;
@@ -463,7 +492,7 @@ function boxList(d, open) {
 // what counts for the whole farm, over the open event: what's left, and its tools
 const farmBar = d => `<div class="fbar"><span><b>${d.left}</b> stage${d.left === 1 ? "" : "s"} left in ${plural(d.running, "event")}<i>resets in ${esc(d.reset)}</i></span>${d.archive ? `<span class="ulk" title="Event Archives unlocks the farm used today. The free ones count as used up once the game asks for an Archive Access.">Unlocks today: <b>${d.unlocks.free}</b> of ${d.unlocks.free_most} free${d.unlocks.most || d.unlocks.spent ? `, <b>${d.unlocks.spent}</b> of ${d.unlocks.most} Archive Access` : ""}</span>` : ""}<span class="tools">` +
   `<button data-act="bshards" title="The shards today's box farm got, by event and Genesis chapter">Shards today${d.shards_today ? " · " + d.shards_today : ""}</button>` +
-  qBtn(`<button data-act="qadd" data-k="${S.boxEv === "ex" ? "ex" : "box"}">Add to queue</button>`) +
+  `<button data-act="qadd" data-k="${S.boxEv === "ex" ? "ex" : "box"}">Add to queue</button>` +
   `<button data-act="bopt" aria-expanded="${!!S.boxOpt}" aria-controls="bopts">Options${ICO.down}</button></span></div>`;
 function boxOpts(d) {
   if (!S.boxOpt) return "";
@@ -590,14 +619,14 @@ let boxDrag = null;
 const boxRow = e => { const r = boxDrag && e.target.closest && e.target.closest('#bxlist .row[draggable="true"]'); if (!r || r.dataset.k === boxDrag) return null;
   const by = k => S.data.box.events.find(x => x.eid === k); return by(r.dataset.k).fav === by(boxDrag).fav ? r : null; };   // favourites stay on top
 const lowerHalf = (e, r) => e.clientY > r.getBoundingClientRect().top + r.offsetHeight / 2;
-const boxDropOff = () => document.querySelectorAll("#bxlist .row.drop").forEach(x => x.classList.remove("drop", "after"));
+const dropOff = list => document.querySelectorAll(list + " .row.drop").forEach(x => x.classList.remove("drop", "after"));
 document.addEventListener("dragstart", e => { const r = e.target.closest && e.target.closest('#bxlist .row[draggable="true"]'); if (!r) return;
   boxDrag = r.dataset.k; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", boxDrag); });
-document.addEventListener("dragover", e => { if (!boxDrag) return; boxDropOff(); const r = boxRow(e); if (!r) return;
+document.addEventListener("dragover", e => { if (!boxDrag) return; dropOff("#bxlist"); const r = boxRow(e); if (!r) return;
   e.preventDefault(); r.classList.add("drop"); r.classList.toggle("after", lowerHalf(e, r)); });
-document.addEventListener("drop", e => { const r = boxRow(e), k = boxDrag; boxDrag = null; boxDropOff(); if (!r) return;
+document.addEventListener("drop", e => { const r = boxRow(e), k = boxDrag; boxDrag = null; dropOff("#bxlist"); if (!r) return;
   e.preventDefault(); boxDo("box_move", k, r.dataset.k, lowerHalf(e, r)); });
-document.addEventListener("dragend", () => { boxDrag = null; boxDropOff(); });
+document.addEventListener("dragend", () => { boxDrag = null; dropOff("#bxlist"); });
 
 /* Ex Genesis (2.5.3: on the Box events page, it was a page of its own): one pick per chapter,
    its Extra stages skip-ticketed, run by a farm of its own (Start Ex farm, or its task in My Day) */
@@ -816,7 +845,11 @@ document.addEventListener("click", async e => {
   if (e.target.closest("#openlog")) return openLog();
   const m = e.target.closest(".menu button[data-add]");
   if (m) { $(".menu")?.remove(); const [kind, script] = m.dataset.add.split("|");
-    S.data.today = await call("queue_add", kind, script || null, 0); return draw(); }
+    const had = new Set(S.data.today.tasks.map(t => t.id));
+    S.data.today = await call("queue_add", kind, script || null, 0);
+    const t = script === "set" && S.data.today.tasks.find(t => !had.has(t.id));
+    if (t) S.bxs = await call("box_set_view", t.id);   // a new set: pick its events
+    return draw(); }
   const lm = e.target.closest(".menu button[data-lim]");
   if (lm) { $(".menu")?.remove(); const [id, v] = lm.dataset.lim.split("|");
     S.data.today = await call("queue_set", id, "mins", parseInt(v) || 0); return draw(); }
@@ -979,10 +1012,12 @@ function popMenu(btn, html, keep = false) {
   m.querySelector("button, input")?.focus();
 }
 function addMenu(btn) {
-  const d = S.data.today, have = new Set(d.tasks.filter(t => t.on).map(t => t.kind));
+  const d = S.data.today, have = new Set(d.tasks.filter(t => t.on && !t.events).map(t => t.kind));
   const r = btn.getBoundingClientRect(), app = $("#app").getBoundingClientRect();
   const inq = new Set(d.tasks.filter(t => t.kind === "chore").map(t => t.chore));
   const items = Object.entries(d.kinds).filter(([k]) => k !== "script" && k !== "chore" && !have.has(k)).map(([k, v]) => `<button data-add="${k}">${esc(v)}</button>`)
+    .concat(d.tasks.some(t => t.events && t.events.includes("genesis")) ? [] : ['<button data-add="box|genesis">Genesis Hard<small>on its own, apart from the box events</small></button>'],
+      ['<button data-add="box|set">Box event set…<small>the events you pick, as a task of their own</small></button>'])
     .concat(d.scripts.map(s => `<button data-add="script|${esc(s)}">Script: ${esc(s)}</button>`))
     .concat(d.chores.filter(c => !inq.has(c.id)).map(c => `<button data-add="chore|${esc(c.id)}">Chore: ${esc(c.name)}</button>`))
     .concat([`<button data-act="chrec" ${busy() ? "disabled" : ""}>Record a chore…<small>do it once in the game; My Day repeats it</small></button>`,
@@ -1053,10 +1088,9 @@ async function poll() {
   if (!window.BRIDGE && !(window.pywebview && window.pywebview.api && window.pywebview.api.info))   // the app: wait for its API
     await new Promise(r => window.addEventListener("pywebviewready", r, {once: true}));
   S.info = await call("info") || {};
-  const ok = k => (k === "customize" || k === "settings" || PAGES.some(([p]) => p === k)) && (k !== "dev" || S.info.dev) && (k !== "today" || S.info.queue);   // Customize reopens on the current script
-  const first = S.info.queue ? "today" : "scripts";
+  const ok = k => (k === "customize" || k === "settings" || PAGES.some(([p]) => p === k)) && (k !== "dev" || S.info.dev);   // Customize reopens on the current script
   const was = k => { if (k === "leaves" || k === "buttons") S.setTab = k; return k in OLD_PAGES ? OLD_PAGES[k] : k; };
-  S.page = ok(was(S.info.page)) ? was(S.info.page) : first;
+  S.page = ok(was(S.info.page)) ? was(S.info.page) : "today";
   const h = was(location.hash.slice(1));
   if (h && ok(h)) S.page = h;
   draw();

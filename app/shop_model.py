@@ -56,7 +56,6 @@ KNOWN_COINS = {
 }
 # when an item's stock comes back (the game's day changes at 00:00 GMT): "daily" items each day,
 # "monthly" (the game's LIMITED) on the 1st, "once" never, "" (unlimited) has nothing to refill
-RESETS = ("daily", "monthly", "once", "")
 
 NUM_RE = re.compile(r"^[\d,]+$")
 TIMER_RE = re.compile(r"^L?\d+\s*[dhmDHM]$")   # "3d", "L5d": time left on a time-limited item
@@ -215,11 +214,8 @@ def empty():
 
 
 def load(path=None):
-    try:
-        d = json.loads((path or SCAN_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return empty()
-    if not isinstance(d, dict) or not isinstance(d.get("shops"), list):
+    d = app_config.read_dict(path or SCAN_FILE)
+    if not isinstance(d.get("shops"), list):
         return empty()
     d.setdefault("ticks", {})
     for s in d["shops"]:   # a scan saved before 2.3: the right name for a coin we know

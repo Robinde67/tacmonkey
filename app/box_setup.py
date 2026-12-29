@@ -13,8 +13,10 @@ Kept in ui_settings.json: "box_events" {place: setup}, "box_genesis" (Genesis Ha
 {"genesis": party}. A place without a setup is new: it isn't farmed until the player sets it up. An
 event that isn't published any more loses its setup: published again, it's new.
 """
+import functools
 import json
 import re
+import threading
 
 import app_config
 import box_farm
@@ -22,6 +24,7 @@ import box_retreat
 import genesis_farm
 import live_data
 import shard_day
+from party import KEEP
 
 KIND_NAMES = {"event": "Events", "archive": "Archive", "genesis": "Genesis"}
 GENESIS = "genesis"
@@ -64,10 +67,27 @@ def _names(v):
     return [x for x in v if isinstance(x, str)] if isinstance(v, (list, tuple)) else []
 
 
+def _one_at_a_time(cls):
+    """Every public method holds the object's lock: a check for new events swaps the event list in
+    another thread than the page reads it from (3.1.3: the page met a half-swapped list)."""
+    def held(fn):
+        @functools.wraps(fn)
+        def call(self, *args, **kw):
+            with self.lock:
+                return fn(self, *args, **kw)
+        return call
+    for name, fn in list(vars(cls).items()):
+        if callable(fn) and not name.startswith("_"):
+            setattr(cls, name, held(fn))
+    return cls
+
+
+@_one_at_a_time
 class Box:
     """The live box events and Genesis Hard, with the player's setup from the settings."""
 
     def __init__(self, settings, live=None):
+        self.lock = threading.RLock()   # reload() comes from another thread than the page's calls
         self.s = settings
         self.reload(live)
 
@@ -234,8 +254,12 @@ class Box:
             self._wake(eid, d)
             self._first_unlock(eid, d, here or unit in self.mains(eid))
         elif had and not d["want"] and not d["ex"]:
-            d["on"] = False
+            d["on"] = self._still_on(eid, d)
         self._put(eid, d)
+
+    def _still_on(self, eid, d):
+        """Farmed until now, and a stage of it still is (one ticked by hand, say)."""
+        return d["on"] and any(st["on"] for st in self.plan(eid, d))
 
     def _wake(self, eid, d):
         """Something was ticked in it: it's farmed. Genesis Hard, switched off in the list, comes on
@@ -257,7 +281,7 @@ class Box:
         if eid in self._stages:
             d = self.setup(eid)
             d["want"] = self.units_of(eid) if on else []
-            d["on"] = d["on"] and d["ex"] if not on else d["on"]
+            d["on"] = d["on"] if on else self._still_on(eid, d)
             if on:
                 self._wake(eid, d)
                 self._first_unlock(eid, d, True)
@@ -267,7 +291,7 @@ class Box:
         if any(st["ex"] for st in self._stages.get(eid, ())):
             d = self.setup(eid)
             d["ex"] = bool(on)
-            d["on"] = bool(on) or (d["on"] and bool(d["want"]))
+            d["on"] = bool(on) or (d["on"] and bool(d["want"])) or self._still_on(eid, d)
             if on:
                 self._first_unlock(eid, d, True)
             self._put(eid, d)
@@ -311,7 +335,7 @@ class Box:
         """Back from the stages ticked by hand to what the wanted units say."""
         if eid in self._stages:
             d = {**self.setup(eid), "pick": {}}
-            d["on"] = d["on"] and any(st["on"] for st in self.plan(eid, d))
+            d["on"] = self._still_on(eid, d)
             self._put(eid, d)
 
     # ---------- the list: names, favourites, order ----------
@@ -423,10 +447,11 @@ class Box:
         ex = eid != GENESIS and self.setup(eid)["ex"]
         return self.wanted(eid) + (["EX stages"] if ex else []) or ["your own stages"]
 
-    def jobs(self):
-        """[(kind, event id or None, wanted units)] in the order they're farmed."""
+    def jobs(self, only=None):
+        """[(kind, event id or None, wanted units)] in the order they're farmed. only: a test of an
+        event's id ("genesis" for Genesis Hard), for a My Day task that does some of them."""
         return [("genesis" if e == GENESIS else "box", None if e == GENESIS else e, self.wanted(e))
-                for e in self.order() if self.farmed(e) and self.keys(e)]
+                for e in self.order() if (only is None or only(e)) and self.farmed(e) and self.keys(e)]
 
     def new_text(self):
         """"1 new event not set up", or ""."""
@@ -439,9 +464,9 @@ class Box:
                 out.append(f"{n} new {w}{'s' * (n != 1)}")
         return f"{' and '.join(out)} not set up" if out else ""
 
-    def day_text(self):
-        """My Day's line about it."""
-        jobs, new = [eid or GENESIS for _k, eid, _u in self.jobs()], self.new_text()
+    def day_text(self, only=None, own=False):
+        """My Day's line about it (own: a set of picked events, which says nothing of new ones)."""
+        jobs, new = [eid or GENESIS for _k, eid, _u in self.jobs(only)], "" if own else self.new_text()
         if not jobs:
             return "nothing ticked" + (f" · {new}" if new else "")
         n, back = sum(len(self.keys(e)) for e in jobs), sum(bool(self.retreat_in(e)) for e in jobs)
@@ -450,13 +475,37 @@ class Box:
                 + (" · played on auto" if self.s.flag("box_play") else "")
                 + (f" · retreats in {back}" if back else "") + (f" · {new}" if new else ""))
 
+    def pick_list(self):
+        """The events a My Day set can hold, in the list's order."""
+        return [{"eid": e, "name": self.name(e), "group": KIND_NAMES[self.kind(e)],
+                 "on": self.farmed(e) and bool(self.keys(e)), "stages": sum(
+                     len(self.keys(p)) for p in self.places(e) if self.farmed(p)) if self.farmed(e) else 0}
+                for e in self.order() if not self.look(e)["hide"]]
+
+    def day_done(self, before=False):
+        """What the farm did in each event today (before: the game day before): [{"name", "done",
+        "of"}], stages finished of the stages ticked now - an event it did nothing in is there too,
+        when it's ticked. A stage counts once its attempts are used up."""
+        c, out = box_farm.DayCounter(), []
+        counts = c.before if before else c.done
+        full = lambda k: k in counts and counts[k].get("used", 0) >= max(1, counts[k].get("max", 1))  # noqa: E731
+        some = lambda k: counts.get(k, {}).get("used", 0) > 0  # noqa: E731
+        for eid in self.order():
+            stages = [st["key"] for p in self.places(eid) for st in self._stages[p]]
+            want = {st["key"] for p in self.places(eid) if self.farmed(p) for st in self.plan(p) if st["on"]}
+            want |= {k for k in stages if some(k)}   # done then, unticked since
+            if want:
+                out.append({"name": self.name(eid), "done": sum(map(full, want)), "of": len(want),
+                            "some": any(map(some, want))})
+        return out
+
     # the party played with on auto (2.2): one for every event, and maybe another for Genesis Hard
     def party(self):
         p = self.s.get("box_party")
-        return p if isinstance(p, str) and p else "Keep current"
+        return p if isinstance(p, str) and p else KEEP
 
     def set_party(self, name):
-        self.s["box_party"] = name if isinstance(name, str) and name and name != "Keep current" else None
+        self.s["box_party"] = name if isinstance(name, str) and name and name != KEEP else None
         self.s.save()
 
     def party_for(self, key):
@@ -464,7 +513,7 @@ class Box:
         return str(key).startswith("genesis|") and self.genesis_party() or self.party()
 
     def party_text(self):
-        say = lambda p: f"party {p}" if p != "Keep current" else "the party the game has"  # noqa: E731
+        say = lambda p: f"party {p}" if p != KEEP else "the party the game has"  # noqa: E731
         own = self.genesis_party()
         return say(self.party()) + (f", {say(own)} in Genesis" if own else "")
 
@@ -661,7 +710,7 @@ class Box:
                 "running": sum(e["farmed"] for e in events),
                 "sort": self.sort(), "sorts": [list(x) for x in SORTS], "play": self.s.flag("box_play"),
                 "retreat_most": box_retreat.most(self.s.get("retreat_most")), "party": self.party(),
-                "parties": ["Keep current"] + _names(self.s.get("parties")),
+                "parties": [KEEP] + _names(self.s.get("parties")),
                 "shards_today": sum(sum(r.values()) for r in shard_day.load()["rows"].values()),
                 "archive": any(e["kind"] == "archive" for e in events),
                 "unlocks": {"free": free, "free_most": box_farm.FREE_UNLOCKS, "spent": spent, "most": most,

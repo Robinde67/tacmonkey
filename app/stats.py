@@ -165,11 +165,8 @@ class Later(Exception):
 
 
 def _sent():
-    try:
-        d = json.loads((FOLDER / "sent.json").read_text(encoding="utf-8"))
-        return {k: v for k, v in d.items() if isinstance(v, int)} if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    d = app_config.read_dict(FOLDER / "sent.json")
+    return {k: v for k, v in d.items() if isinstance(v, int)}
 
 
 def _save_sent(sent):
