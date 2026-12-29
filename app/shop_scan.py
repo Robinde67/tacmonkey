@@ -30,11 +30,7 @@ NEVER = ("/updated", "btn_buy", "ShopBuyConfirmWindow")   # never pressed, whate
 
 def mod_version(status=None):
     """The running mod's version as a tuple ((0,) when unknown), from its ping reply."""
-    parts = (status if status is not None else gamewin.mod_status() or "").split()
-    try:
-        return tuple(int(x) for x in parts[1].split("."))
-    except (IndexError, ValueError):
-        return (0,)
+    return gamewin.mod_version(status if status is not None else gamewin.mod_status())
 
 
 def mod_ready(status=None):

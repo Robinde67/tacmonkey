@@ -52,6 +52,12 @@ def mod_ready(pong):
     return battle.mod_ready(pong)
 
 
+def plain(name):
+    """An item's name as the event scan and the results screen have it: the game's own can hold a
+    tag and non-breaking spaces ("Ais Wallenstein Soul Shard <br>")."""
+    return " ".join(re.sub(r"<[^>]*>", " ", str(name or "")).split())
+
+
 def parse_battle(reply):
     """(battle id, {unit: shards}) from the mod's "drops" reply, or None while no battle's units
     are there yet. Shards of an unreadable reply are {}."""
@@ -65,7 +71,7 @@ def parse_battle(reply):
         out = {}
         for u in units:
             for i in u.get("items") or []:
-                m = SHARD_RE.match(i.get("name") or "")
+                m = SHARD_RE.match(plain(i.get("name")))
                 if m:
                     out[m.group(1)] = out.get(m.group(1), 0) + int(i.get("num") or 1)
         return btlid, out

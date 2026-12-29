@@ -24,6 +24,16 @@ class Stop(Exception):
     """Stop (or F9) was pressed."""
 
 
+def ok_json(reply):
+    """What an "ok <json>" reply holds, or None (an error, no answer, or unreadable)."""
+    if not reply or not reply.startswith("ok "):
+        return None
+    try:
+        return json.loads(reply[3:])
+    except ValueError:
+        return None
+
+
 class ModClient:
     def __init__(self, log=print, stop=None):
         self.log = log

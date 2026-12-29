@@ -126,6 +126,15 @@ def t_mod_and_replies():
              '{"items":[{"name":"Eins\'s Soul Shard","num":1},{"name":"Zeni","num":5}]}]}') == (7, {"Eins": 3})
 
 
+def t_names_with_tags_and_hard_spaces():
+    """3.1.3: the game's own name can hold a tag or non-breaking spaces."""
+    for name in ("Ais Wallenstein Soul Shard <br>", "Ais\xa0Wallenstein Soul\xa0Shard",
+                 "Ais Wallenstein's Soul Shard"):
+        got = box_retreat.parse_battle("ok " + json.dumps(
+            {"btlid": 7, "units": [{"items": [{"name": name, "num": 1}, {"num": 2}]}]}))
+        assert got == (7, {"Ais Wallenstein": 1}), (name, got)
+
+
 def t_retreats_until_the_ticked_unit_drops():
     f, g = farm(["Zain", "Orion", "Kuza", "Kuza", "Zain", "Kuza"])
     assert f.run(["Kuza"]) == "Finished.", f.logs

@@ -8,7 +8,7 @@ import daily_farm
 import daily_log
 import daily_model
 import genesis_farm
-from box_setup import KIND_NAMES, Box, chapter_title, fmt_wait
+from box_setup import Box, chapter_title, fmt_wait
 from party import KEEP
 
 SETTINGS = app_config.APP_DIR / "ui_settings.json"
@@ -21,12 +21,7 @@ class Settings(dict):
     def __init__(self, path=None):
         super().__init__()
         self.path = path or SETTINGS
-        try:
-            d = json.loads(self.path.read_text(encoding="utf-8"))
-            if isinstance(d, dict):
-                self.update(d)
-        except (OSError, ValueError):
-            pass
+        self.update(app_config.read_dict(self.path))
 
     def save(self):
         try:
@@ -193,4 +188,4 @@ class Daily:
                 "parties": [KEEP] + [p for p in self.s.get("parties") or [] if isinstance(p, str)]}
 
 
-__all__ = ["Settings", "Box", "Daily", "leaf_settings", "chapter_title", "fmt_wait", "KIND_NAMES"]
+__all__ = ["Settings", "Box", "Daily", "leaf_settings", "chapter_title", "fmt_wait"]

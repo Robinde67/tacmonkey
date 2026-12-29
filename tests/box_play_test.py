@@ -405,6 +405,83 @@ def t_solo_says_what_it_leaves_out():
     assert any("leaves out 1 stage that also drops" in m and "Both" in m for m in f.logs), f.logs
 
 
+def t_a_shared_title_needs_the_right_node():
+    """3.1.3: events that call every stage "X - Hard": the title fits them all, so the node's own
+    id has to be the wanted stage's before it's tapped."""
+    import map_scan
+
+    class Map:
+        def __init__(self, nodes):
+            self.nodes, self.taps = nodes, []
+
+        def inspect(self, p):
+            if self.taps:
+                return "ok ||| t :: LText{mCurrentText=X - Hard}"
+            return f"ok ||| n :: Node{{q<iname={self.nodes.get(p, 'none')},name=>}}"
+
+        def texts(self, chunk):
+            return ["X - Hard"]
+
+        def tap(self, p):
+            self.taps.append(p)
+
+        def wait_for(self, fn, t=0, every=0):
+            return fn()
+    spot = (0.4, 0.5)
+    st = {"iname": "QE_X_H1", "title": "X - Hard (Hard Stage 1)", "name": "Hard Stage 1"}
+    m = Map({spot: "QE_X_H2"})
+    assert not map_scan.MapScanner(m, lambda *a: None).open_stage(st, spot) and not m.taps
+    m = Map({spot: "QE_X_H1"})
+    assert map_scan.MapScanner(m, lambda *a: None).open_stage(st, spot) and m.taps == [spot]
+    m = Map({spot: "none"})   # a title of its own: the popup's says enough
+    assert map_scan.MapScanner(m, lambda *a: None).open_stage({**st, "title": "X - Hard"}, spot)
+
+
+def t_only_what_was_skipped_counts():
+    """3.1.3: a stage that couldn't be skipped, or only in part, isn't done for today."""
+    key = box_farm.quest_key("ev1", DATA["events"]["ev1"]["quests"][0])
+    for skipped, n, used, left in ((False, 3, 0, 3), (True, 3, 0, 0), (True, 1, 0, 2), (True, 1, 1, 1)):
+        f, g = farm(play=False, used=used)
+
+        def skip(name):
+            f.skips = n
+            return ({"Eins": 1} if skipped else {}), skipped
+        f.skip_stage = skip
+        f.run(["Eins"])
+        assert f.counter.left(key, 3) == left, (skipped, n, used, f.counter.done, f.logs)
+        assert bool(f.misses) == (not skipped)
+    g = genesis_farm.GenesisFarm(mode="hard", counter=box_farm.DayCounter(
+        pathlib.Path(tempfile.mkdtemp()) / "d.json"))
+    day = g.counter.today()
+    g.skips = 2
+    g.note_skipped("genesis|1-1", 0, 3, True, day)
+    g.note_skipped("genesis|1-2", 0, 3, False, day)
+    assert g.counter.left("genesis|1-1", 3) == 1 and g.counter.left("genesis|1-2", 3) == 3
+
+
+def t_a_stage_over_the_reset_counts_for_its_own_day():
+    """3.1.3: begun before 00:00 GMT and done after it: the new day's attempts are still there."""
+    path = pathlib.Path(tempfile.mkdtemp()) / "d.json"
+    real, day = box_farm.game_day, ["2026-12-30"]
+    box_farm.game_day = lambda now=None: day[0]
+    try:
+        c = box_farm.DayCounter(path)
+        c.note("a", 3, 3)
+        began = c.today()
+        day[0] = "2026-12-31"
+        c.note("b", 3, 3, began)
+        assert c.left("b", 3) == 3 and c.left("a", 3) == 3 and set(c.before) == {"a", "b"}
+        c.note("b", 1, 3)
+        again = box_farm.DayCounter(path)
+        assert again.done == {"b": {"used": 1, "max": 3}} and again.before["b"]["used"] == 3
+        day[0] = "2027-01-01"
+        assert set(box_farm.DayCounter(path).before) == {"b"}
+        day[0] = "2027-01-02"
+        assert box_farm.DayCounter(path).before == {} and box_farm.DayCounter(path).done == {}
+    finally:
+        box_farm.game_day = real
+
+
 def main():
     tests = [(n, f) for n, f in globals().items() if n.startswith("t_") and callable(f)]
     bad = 0

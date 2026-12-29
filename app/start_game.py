@@ -231,10 +231,7 @@ class Starter:
 
         def shown():
             """The mod's list has something to press: the title, or any screen after it."""
-            try:
-                els = json.loads(gamewin.mod_send("list", timeout=5.0) or "[]")
-            except ValueError:
-                return None
+            els = gamewin.screen_list() or []
             return way_back.at_title(els) or any(e.get("on") for e in els if isinstance(e, dict))
         self.until(shown, TITLE_WAIT, 2.0)
         for n in range(TRIES):

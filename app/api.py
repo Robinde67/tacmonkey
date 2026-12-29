@@ -40,13 +40,11 @@ import stats
 import unattended
 import web_models
 from web_dev import DevMixin
-from web_editor import EditorMixin
+from web_editor import PICTURES, EditorMixin
+from mod_client import Stop
 from party import KEEP
 from web_models import Box, Daily, Settings, fmt_wait, leaf_settings
 
-# The My Day page's task queue (2.5; held out of 2.0-2.4): off hides the page and every
-# "Add to queue", and queue_start / queue_retry do nothing.
-QUEUE = True
 LOG_DIR = app_config.APP_DIR / "logs"
 DAY_FILE = app_config.APP_DIR / "my_day.json"   # 2.7.2: how today's tasks went, kept when closed
 KEEP_EVENTS = 600
@@ -99,7 +97,9 @@ def outcome(reason):
 def stats_begin(kind, title, day=False):
     """2.9: a job's session in the stats file. A chore's name is the player's own: left out."""
     import gamewin
-    stats.begin(kind, job=None if kind == "chore" else title, day=day)
+    # (a set of box events may be named by the player as well)
+    stats.begin(kind, job=None if kind == "chore" else TASK_NAMES["box"] if kind == "box" else title,
+                day=day)
     if stats.REAL:
         gamewin.mod_status()     # (notes the mod's version)
 
@@ -201,7 +201,7 @@ class Runner:
             try:
                 reason = work(self)
             except Exception as e:
-                if type(e).__name__ == "Stop":
+                if isinstance(e, Stop):
                     reason = "Stopped."
                 elif isinstance(e, Failed):   # it said why it couldn't: not a crash for errors.log
                     reason, how = str(e), "failed"
@@ -552,7 +552,7 @@ class Api(EditorMixin, DevMixin):
         return {"version": app_config.VERSION, "mod": app_config.MOD_VERSION,
                 "dev": live_data.DEV_FILE.exists(),
                 "icon": file_url(app_config.RES_DIR / "icon.png"),
-                "queue": QUEUE, "page": self._s.get("web_page") or ("today" if QUEUE else "scripts"),
+                "page": self._s.get("web_page") or "today",
                 "day": self._day_name()}
 
     def set_page(self, page):
@@ -643,28 +643,84 @@ class Api(EditorMixin, DevMixin):
         return [t for t in self._s["queue"]["tasks"] if isinstance(t, dict) and t.get("kind")
                 in TASK_NAMES]
 
-    def _task_title(self, t):
+    def _task_title(self, t, known=None):
         if t["kind"] == "script":
             return f"Script: {t.get('script')}"
         if t["kind"] == "chore":
-            c = self._chore_info(t.get("chore"))
+            c = self._chore_info(t.get("chore"), known)
             return c["name"] if c else "A deleted chore"
+        if self._is_set(t):
+            return str(t.get("name") or "") or "Box event set"
         return TASK_NAMES[t["kind"]]
 
-    def _task_detail(self, t):
+    # 3.1.3: Box events more than once in My Day - a set is a task of its own with the events
+    # picked for it; the "Box events" task does every ticked event that's in no set
+    @staticmethod
+    def _is_set(t):
+        return t.get("kind") == "box" and isinstance(t.get("events"), list)
+
+    def _box_sets(self):
+        return [t for t in self.queue_tasks() if self._is_set(t)]
+
+    def _set_events(self, t):
+        """A set's events that are live."""
+        live = self._box.events()
+        return [e for e in t["events"] if e in live]
+
+    def _box_only(self, t):
+        """Which events a Box events task does, as a test of their id; None: all of them."""
+        if self._is_set(t):
+            mine = {e for e in t["events"] if isinstance(e, str)}
+            return lambda e: e in mine
+        apart = set() if t.get("all") else {e for s in self._box_sets() for e in s["events"]
+                                            if isinstance(e, str)}
+        return (lambda e: e not in apart) if apart else None
+
+    def box_set_view(self, tid):
+        """The events to pick from for a set: {"id", "name", "events": [{"eid", "name", "group",
+        "on", "stages", "in", "other"}]}, or None."""
+        t = next((t for t in self._box_sets() if t["id"] == tid), None)
+        if t is None:
+            return None
+        others = {e: self._task_title(s) for s in self._box_sets() if s is not t for e in s["events"]}
+        return {"id": tid, "name": self._task_title(t), "events": [
+            {**e, "in": e["eid"] in t["events"], "other": others.get(e["eid"], "")}
+            for e in self._box.pick_list()]}
+
+    def box_set_put(self, tid, eid, on):
+        """Put an event in a set, or take it out."""
+        t = next((t for t in self._box_sets() if t["id"] == tid), None)
+        if t is not None and not self._q_running and eid in self._box.events():
+            t["events"] = [e for e in t["events"] if e != eid] + ([eid] if on else [])
+            self._s.save()
+        return self.box_set_view(tid)
+
+    def box_set_name(self, tid, name):
+        t = next((t for t in self._box_sets() if t["id"] == tid), None)
+        if t is not None and not self._q_running:
+            t["name"] = " ".join(str(name or "").split())[:40]
+            self._s.save()
+        return self.box_set_view(tid)
+
+    def _task_detail(self, t, known=None):
         k = t["kind"]
         if k == "daily":
             v = self._daily.view()
             return f"{v['ticked']} stages · {v['ap']} AP a day"
         if k == "box":
-            return self._box.day_text()
+            text = self._box.day_text(self._box_only(t), own=self._is_set(t))
+            if self._is_set(t):
+                return text if self._set_events(t) else "no events picked yet"
+            apart = [self._task_title(s) for s in self._box_sets() if self._set_events(s)]
+            head, *more = text.split(" · ", 1)
+            return " · ".join([head] + [f"without {' and '.join(apart)}"] * bool(apart) + more)
         if k == "ex":
             n = len(self._s.get("ex_units") or [])
             return f"{n} chapters ticked" if n else "nothing ticked"
         if k == "shops":
             return "reads only · never buys"
         if k == "chore":
-            c = self._chore_info(t.get("chore"))
+            c = self._chore_info(t.get("chore"), known)
             if not c:
                 return "its recording is gone"
             return f"{c['steps']} step{'' if c['steps'] == 1 else 's'}" + \
@@ -681,10 +737,11 @@ class Api(EditorMixin, DevMixin):
 
     def today(self):
         self._day_roll()
-        tasks = []
+        tasks, known = [], chores.all_chores()
         for t in self.queue_tasks():
             q = self._q_state.get(t["id"], {})
-            tasks.append({**t, "title": self._task_title(t), "detail": self._task_detail(t),
+            tasks.append({**t, "title": self._task_title(t, known),
+                          "detail": self._task_detail(t, known),
                           "st": q.get("st") or ("later" if t.get("on") else "off"),
                           "start": now_hm(q["start"]) if q.get("start") else "",
                           "took": (int((q.get("end") or time.time()) - q["start"])
@@ -699,7 +756,7 @@ class Api(EditorMixin, DevMixin):
                 "started": now_hm(self._q_started) if self._q_started else None,
                 "messages": self._runner.messages(), "scripts": script_store.list_scripts(),
                 "reset": fmt_wait(box_farm.until_reset()), "leaves": leaf_settings(self._s),
-                "kinds": TASK_NAMES, "chores": chores.all_chores(), "rec": self._rec_view(),
+                "kinds": TASK_NAMES, "chores": known, "rec": self._rec_view(),
                 "report": self.report(),
                 "ask": self._ask, "ask_choices": self._ask_choices}
 
@@ -740,10 +797,18 @@ class Api(EditorMixin, DevMixin):
                                                   "on": not self._chore_info(script)["here"]})
                 self._s.save()
             return self.today()
-        if kind != "script" and any(t["kind"] == kind for t in self.queue_tasks()):
-            for t in self.queue_tasks():
-                if t["kind"] == kind:
-                    t["on"] = True
+        same = [t for t in self.queue_tasks() if t["kind"] == kind and not self._is_set(t)]
+        if kind == "box" and script in ("set", "genesis"):   # before the rest of the box events
+            ts, gen = self._s["queue"]["tasks"], script == "genesis"
+            names = {self._task_title(t) for t in self._box_sets()}
+            name = "Genesis Hard" if gen else next(
+                n for n in (f"Box event set {k}" for k in itertools.count(1)) if n not in names)
+            ts.insert(ts.index(same[0]) if same else len(ts), {
+                "id": uuid.uuid4().hex[:8], "kind": "box", "on": True, "name": name,
+                "events": ["genesis"] if gen else []})
+        elif kind != "script" and same:
+            for t in same:
+                t["on"] = True
         else:
             self._s["queue"]["tasks"].append(
                 {"id": uuid.uuid4().hex[:8], "kind": kind, "on": True,
@@ -756,7 +821,8 @@ class Api(EditorMixin, DevMixin):
         if not self._q_running:
             self._s["queue"]["tasks"] = [t for t in self._s["queue"]["tasks"]
                                         if t.get("id") != tid
-                                        or t.get("kind") not in ("script", "chore")]
+                                        or t.get("kind") not in ("script", "chore")
+                                        and not self._is_set(t)]
             for t in self.queue_tasks():
                 if t["id"] == tid:
                     t["on"] = False
@@ -781,7 +847,7 @@ class Api(EditorMixin, DevMixin):
 
     def queue_start(self):
         tasks = [t for t in self.queue_tasks() if t.get("on")]
-        if not QUEUE or not tasks or self._runner.busy():
+        if not tasks or self._runner.busy():
             return False
         self._q_state = {t["id"]: {"st": "later"} for t in tasks}
         self._q_running, self._q_started = True, time.time()
@@ -930,7 +996,7 @@ class Api(EditorMixin, DevMixin):
         except Failed as e:
             reason, why = str(e), "failed"
         except Exception as e:
-            if type(e).__name__ == "Stop":
+            if isinstance(e, Stop):
                 reason = "Stopped."
             else:
                 app_config.log_error(f"queue {t.get('kind')}")
@@ -1045,7 +1111,7 @@ class Api(EditorMixin, DevMixin):
         """One task on its own (its ▶, or Retry after the day): as if started from its own
         page - you're there, so it isn't unattended and has no time limit."""
         t = next((t for t in self.queue_tasks() if t["id"] == tid), None)
-        if not QUEUE or t is None or self._runner.busy() or self._q_running:
+        if t is None or self._runner.busy() or self._q_running:
             return False
         st = self._q_state.setdefault(tid, {})
         st.update(st="run", start=time.time(), end=None, note="", why=None)
@@ -1065,7 +1131,7 @@ class Api(EditorMixin, DevMixin):
             except Failed as e:
                 reason, why = str(e), "failed"
             except Exception as e:
-                stop = type(e).__name__ == "Stop"
+                stop = isinstance(e, Stop)
                 st.update(end=time.time(), note="Stopped." if stop else f"error: {e!r}",
                           why="you" if stop else "error", st="stopped" if stop else "out")
                 self._day_save()
@@ -1095,7 +1161,7 @@ class Api(EditorMixin, DevMixin):
         if k == "daily":
             return self._daily_work
         if k == "box":
-            return self._box_work
+            return lambda r: self._box_work(r, self._box_only(t))
         if k == "ex":
             return self._ex_work
         if k == "shops":
@@ -1109,8 +1175,10 @@ class Api(EditorMixin, DevMixin):
 
     # ----- chores (2.5): recorded from the player's own presses, played by the step engine -----
     @staticmethod
-    def _chore_info(cid):
-        return next((c for c in chores.all_chores() if c["id"] == cid), None)
+    def _chore_info(cid, known=None):
+        """The chore's all_chores() entry, or None. known: that list, when it was just read."""
+        return next((c for c in (chores.all_chores() if known is None else known)
+                     if c["id"] == cid), None)
 
     @staticmethod
     def _step_view(s):
@@ -1304,16 +1372,10 @@ class Api(EditorMixin, DevMixin):
         c = self._chore_info(cid)
         if not c:
             return {"error": "that chore is gone"}
-        try:
-            paths = self._cz_dialog("save", save_filename=chores.file_name(c["name"]),
-                                    file_types=(f"TACMonkey chore (*{chores.EXT})",))
-        except Exception as e:
-            return {"error": f"couldn't open the file dialog ({e})"}
-        if paths is None:
-            return {"error": "Saving a file needs the TACMonkey window"}
-        if not paths:
-            return {"cancel": True}
-        path = str(paths[0])
+        path, no = self._pick("save", save_filename=chores.file_name(c["name"]),
+                              file_types=(f"TACMonkey chore (*{chores.EXT})",))
+        if no:
+            return no
         if not path.lower().endswith(chores.EXT):
             path += chores.EXT
         try:
@@ -1328,16 +1390,9 @@ class Api(EditorMixin, DevMixin):
         once before My Day plays it."""
         if self._q_running:
             return {"error": "wait for My Day to end"}
-        try:
-            paths = self._cz_dialog("open", file_types=(f"TACMonkey chore (*{chores.EXT})",
-                                                        "All files (*.*)"))
-        except Exception as e:
-            return {"error": f"couldn't open the file dialog ({e})"}
-        if paths is None:
-            return {"error": "Picking a file needs the TACMonkey window"}
-        if not paths:
-            return {"cancel": True}
-        return self._chore_import_file(str(paths[0]))
+        path, no = self._pick("open", file_types=(f"TACMonkey chore (*{chores.EXT})",
+                                                  "All files (*.*)"))
+        return no or self._chore_import_file(path)
 
     def _chore_import_file(self, path):
         try:
@@ -1360,36 +1415,28 @@ class Api(EditorMixin, DevMixin):
             r, cid, ask=self._ask_page(r), on_fail=self._choose_page(r)))
         return self.today() if ok else {"error": "something is running: stop it first"}
 
-    def _ask_page(self, r):
-        def ask(what, step):
-            self._ask, self._ask_yes = what, False
-            self._ask_got.clear()
+    def _wait_answer(self, r, text, unanswered, choices=None):
+        """Ask on the page and wait for chore_answer(); `unanswered` when the run is stopped."""
+        self._ask, self._ask_yes, self._ask_choices = text, unanswered, choices
+        self._ask_got.clear()
+        r.put("ask")
+        try:
+            while not self._ask_got.wait(0.3):
+                if r.stop.is_set():
+                    return unanswered
+            return self._ask_yes
+        finally:
+            self._ask, self._ask_choices = None, None
             r.put("ask")
-            try:
-                while not self._ask_got.wait(0.3):
-                    if r.stop.is_set():
-                        return False
-                return self._ask_yes is True
-            finally:
-                self._ask = None
-                r.put("ask")
-        return ask
+
+    def _ask_page(self, r):
+        return lambda what, step: self._wait_answer(r, what, False) is True
 
     def _choose_page(self, r):
         """2.6: a step failed while you're there: Retry / Skip / Stop, asked on the page."""
         def choose(why, step):
-            self._ask, self._ask_yes = why, "stop"
-            self._ask_choices = ["retry", "skip", "stop"]
-            self._ask_got.clear()
-            r.put("ask")
-            try:
-                while not self._ask_got.wait(0.3):
-                    if r.stop.is_set():
-                        return "stop"
-                return self._ask_yes if self._ask_yes in ("retry", "skip") else "stop"
-            finally:
-                self._ask, self._ask_choices = None, None
-                r.put("ask")
+            got = self._wait_answer(r, why, "stop", ["retry", "skip", "stop"])
+            return got if got in ("retry", "skip") else "stop"
         return choose
 
     def chore_answer(self, yes):
@@ -1450,10 +1497,7 @@ class Api(EditorMixin, DevMixin):
         import farm
         if script not in script_store.list_scripts():
             raise Failed(f"no script called {script}")
-        try:
-            app_config.THRESHOLD = min(0.99, max(0.5, float(self._s.get("threshold") or 0.85)))
-        except (TypeError, ValueError):
-            pass
+        self._use_threshold()
         skip = threading.Event()
         if self._s.flag("skip_merc"):
             skip.set()
@@ -1498,17 +1542,19 @@ class Api(EditorMixin, DevMixin):
             script_store.set_way_back(cur, cid or None)
         return self.scripts()
 
-    def _box_work(self, r):
-        """Every ticked box event and Genesis Hard, in the list's order, each as it's set up."""
-        box = self._box   # what each event is set up for is read now: a check for new events can
-        jobs = [(kind, eid or "genesis", units, box.name(eid or "genesis"), box.who(eid or "genesis"),
-                 box.keys(eid) if eid else box.genesis_stages(), box.retreat_in(eid or "genesis"),
-                 bool(eid) and box.unlocks(eid))
-                for kind, eid, units in box.jobs()]   # come in while it runs
-        archive = [eid for _k, eid, _u in box.jobs() if eid and box.kind(eid) == "archive" and box.left_in(eid)]
+    def _box_work(self, r, only=None):
+        """Every ticked box event and Genesis Hard (only: those it's true for), in the list's order,
+        each as it's set up."""
+        box = self._box
+        with box.lock:   # what each event is set up for is read now: a check for new events can
+            jobs = [(kind, eid or "genesis", units, box.name(eid or "genesis"), box.who(eid or "genesis"),
+                     box.keys(eid) if eid else box.genesis_stages(), box.retreat_in(eid or "genesis"),
+                     bool(eid) and box.unlocks(eid))
+                    for kind, eid, units in box.jobs(only)]   # come in while it runs
+            archive = [j[1] for j in jobs if box.kind(j[1]) == "archive" and box.left_in(j[1])]
+            live = box.live
         if not jobs:
-            return "Nothing ticked on Box events."
-        live = box.live
+            return "Nothing ticked on Box events." if only is None else "Nothing ticked in these box events."
         memo = {}
         common = self._common(r)
         used, failed = 0, []
@@ -1735,7 +1781,7 @@ class Api(EditorMixin, DevMixin):
             return self._runner.start(
                 "script", f"Script: {script}",
                 lambda r: self._script_work(r, script, int(runs or 0) or None), keys=False)
-        t = {"kind": kind, "id": kind}
+        t = {"kind": kind, "id": kind, "all": True}   # (all: also the box events in My Day's sets)
         if kind not in TASK_NAMES:
             return False
         return self._runner.start(kind, TASK_NAMES[kind], self._task_work(t))
@@ -1743,8 +1789,15 @@ class Api(EditorMixin, DevMixin):
     # ----- Scripts -----
     def _library(self):
         if self._lib is None:
+            self._lib_pics = {}
             self._lib = {i: (name, home, tpl) for i, name, home, tpl, _ in script_store.library()}
         return self._lib
+
+    def _lib_pic(self, i, tpl):
+        """A library picture for the page (made once, until the library is read again)."""
+        if i not in self._lib_pics:
+            self._lib_pics[i] = png_url(tpl, 120)
+        return self._lib_pics[i]
 
     def scripts(self, pick=None):
         names = script_store.list_scripts()
@@ -1760,10 +1813,7 @@ class Api(EditorMixin, DevMixin):
                 steps = script_store.script_steps(n)
             except Exception:
                 steps = []
-            goals = item_goal.load_goals(n) if n == cur else []
-            rows.append({"name": n, "steps": len(steps),
-                         "goal": (item_goal.load_goals(n) or [{}])[0].get("name")
-                         if n != cur else (goals[0]["name"] if goals else None)})
+            rows.append({"name": n, "steps": len(steps), "goal": item_goal.first_goal_name(n)})
         return {"scripts": rows, "cur": cur, "buttons": self._buttons(cur),
                 "goals": self._goals(cur), "messages": self._runner.messages(),
                 "runs": int(self._s.get("web_runs") or 0),
@@ -1793,9 +1843,8 @@ class Api(EditorMixin, DevMixin):
             if name.startswith("x_"):
                 continue
             key = script_store.group_key(name, steps)
-            entry = lib.get(i)
             out.append({"key": key, "name": name, "from": home,
-                        "pic": png_url(entry[2], 120) if entry else None,
+                        "pic": self._lib_pic(i, lib[i][2]) if i in lib else None,
                         "counts": key == counter,
                         "rank": order.index(key) if key in order else 99,
                         "opts": list(opts.get(key, []))})
@@ -1894,29 +1943,17 @@ class Api(EditorMixin, DevMixin):
 
     def goal_file(self):
         """A goal from a picture file of the item (the window's own file dialog)."""
-        if self._window is None or self._runner.busy():
+        if self._runner.busy():
             return {"error": "Picking a file needs the TACMonkey window"}
-        import webview
-        kind = webview.FileDialog.OPEN if hasattr(webview, "FileDialog") else webview.OPEN_DIALOG
-        try:
-            paths = self._window.create_file_dialog(
-                kind, file_types=("Images (*.png;*.jpg;*.jpeg;*.webp;*.bmp)",))
-        except Exception as e:
-            return {"error": f"couldn't open the file dialog ({e})"}
-        if not paths:
-            return self.scripts()
-        path = paths[0] if isinstance(paths, (list, tuple)) else paths
-        img = app_config.cv2.imread(str(path), app_config.cv2.IMREAD_UNCHANGED)
+        path, no = self._pick("open", file_types=PICTURES)
+        if no:
+            return self.scripts() if "cancel" in no else no
+        img = app_config.cv2.imread(path, app_config.cv2.IMREAD_UNCHANGED)
         if img is None:
             return {"error": "Couldn't read that image"}
-        try:
-            import gamewin
-            _, region = gamewin.find_window()
-        except Exception:
-            region = None
-        width = region[2] if region else 2405   # as if cut from the game at its size now
+        width = self._cut_width()
         item_goal.set_goal_image(self._s.get("script"), img, width)
-        self._runner.log(f"Item goal added from {os.path.basename(str(path))} (window width "
+        self._runner.log(f"Item goal added from {os.path.basename(path)} (window width "
                          f"{width}) - set its number in the list", "good")
         return self.scripts()
 
@@ -1957,10 +1994,7 @@ class Api(EditorMixin, DevMixin):
             finally:
                 self._checking = False
                 self._runner.put("checked")
-        try:
-            app_config.THRESHOLD = min(0.99, max(0.5, float(self._s.get("threshold") or 0.85)))
-        except (TypeError, ValueError):
-            pass
+        self._use_threshold()
         threading.Thread(target=job, daemon=True).start()
         return True
 
@@ -1977,14 +2011,13 @@ class Api(EditorMixin, DevMixin):
             return False
 
     # ----- New / Import / Delete script (2.1.3) -----
-    BAD_NAME = set('\\/:*?"<>|')
 
     def script_new(self, name):
         """An empty script (nothing picked yet), then Customize opens on it."""
         name = (name or "").strip()
         if not name:
             return {"error": "Give the new script a name"}
-        if self.BAD_NAME & set(name) or name.startswith(".") or name.endswith("."):
+        if script_store.BAD_CHARS & set(name) or name.startswith(".") or name.endswith("."):
             return {"error": 'A name can\'t contain \\ / : * ? " < > |'}
         if name.lower() in {n.lower() for n in script_store.list_scripts()}:
             return {"error": f"'{name}' already exists"}
@@ -1998,24 +2031,16 @@ class Api(EditorMixin, DevMixin):
 
     def script_import(self):
         """A new script from a .tacscript file someone sent (the window's own file dialog)."""
-        if self._window is None:
-            return {"error": "Picking a file needs the TACMonkey window"}
         import script_share
-        import webview
-        kind = webview.FileDialog.OPEN if hasattr(webview, "FileDialog") else webview.OPEN_DIALOG
-        try:
-            paths = self._window.create_file_dialog(
-                kind, file_types=(f"TACMonkey script (*{script_share.SHARE_EXT})", "All files (*.*)"))
-        except Exception as e:
-            return {"error": f"couldn't open the file dialog ({e})"}
-        if not paths:
-            return {"cancel": True}
-        path = paths[0] if isinstance(paths, (list, tuple)) else paths
+        path, no = self._pick("open", file_types=(f"TACMonkey script (*{script_share.SHARE_EXT})",
+                                                  "All files (*.*)"))
+        if no:
+            return no
         try:
             name, images, notes = script_share.import_script(path)
         except (script_share.ShareError, OSError) as e:
             return {"error": str(e)}
-        self._runner.log(f"Imported script '{name}' from {os.path.basename(str(path))}: {images} "
+        self._runner.log(f"Imported script '{name}' from {os.path.basename(path)}: {images} "
                          "button images" + (f" ({'; '.join(notes)})" if notes else ""), "good")
         v = self.scripts(name)
         v["imported"] = {"name": name, "images": images, "notes": notes}
@@ -2126,11 +2151,13 @@ class Api(EditorMixin, DevMixin):
         self._box.set_party(name)
         return self.box_view()
 
-    def box_shards(self):
-        """Today's box farm shards (shard_day), by the event / Genesis chapter they came from:
-        {"day", "total", "sources": [{"name", "total", "units": [{"unit", "n", "pic"}]}]}."""
+    def box_shards(self, before=False):
+        """Today's box farm shards (shard_day), by the event / Genesis chapter they came from, and
+        what was done in each event: {"day", "before", "total", "sources": [{"name", "total", "units":
+        [{"unit", "n", "pic"}]}], "events": Box.day_done()}. before: the game day before's (3.1.3)."""
         import shard_day
         d = shard_day.load()
+        d = d["last"] if before else d
         pics = {**self._box.gpics, **self._box.pics}
         out = []
         for name, units in d["rows"].items():
@@ -2140,7 +2167,8 @@ class Api(EditorMixin, DevMixin):
             out.append({"name": "Genesis · " + web_models.chapter_title(name[10:]) if g else name,
                         "total": sum(units.values()), "units": us, "genesis": g})
         out.sort(key=lambda x: (x["genesis"], -x["total"]))
-        return {"day": d["day"], "total": sum(x["total"] for x in out), "sources": out,
+        return {"day": d["day"], "before": bool(before), "total": sum(x["total"] for x in out),
+                "sources": out, "events": self._box.day_done(bool(before)),
                 "pics": {c: file_url(live_data.PORTRAITS / f"{c}.png", 92)
                          for c in {u["pic"] for x in out for u in x["units"] if u["pic"]}}}
 
@@ -2414,12 +2442,11 @@ class Api(EditorMixin, DevMixin):
         lib = self._library()
         homes = collections.Counter(home for _, home, _ in lib.values())
         every = script_store.every_script_ids()
-        shown = list(lib.items())[:10]
         return {"count": len(lib), "scripts": len(script_store.list_scripts()),
                 "homes": dict(homes), "popups": POPUPS,
                 "every": [lib[i][0] for i in every if i in lib],
-                "pics": [{"name": name, "from": home, "pic": png_url(tpl, 120)}
-                         for _, (name, home, tpl) in shown],
+                "pics": [{"name": name, "from": home, "pic": self._lib_pic(i, tpl)}
+                         for i, (name, home, tpl) in list(lib.items())[:10]],
                 "threshold": float(self._s.get("threshold") or 0.85)}
 
     def log_lines(self, n=400):

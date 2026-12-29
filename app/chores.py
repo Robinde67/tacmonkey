@@ -48,6 +48,7 @@ import uuid
 import app_config
 import flow
 import guard
+from mod_client import ok_json
 
 FOLDER = app_config.APP_DIR / "chores"
 STEP_WAIT = 20.0          # s for a step's button to show (stretched on a slow game)
@@ -67,11 +68,10 @@ BAR = re.compile(r"scroll[ _]?bar|/Sliding[ _]Area", re.I)   # a list's scroll b
 WALK_STEP, WALK_LEAST = 0.1, 0.0125   # a row search's stops through a list (halved on a gap)
 MOD_FOR = "1.3.4"         # holds, sliders, typing, rows by id
 
-KINDS = ("press", "hold", "scroll", "slide", "type", "back")
 FINDS = ("auto", "id", "text", "spot")
 PICKS = ("", "first", "last")
 FAILS = ("stop", "skip", "retry")
-BACK_ENDS = ("/btn_back", "/back", "/Back", "Btn_Close", "/close", "/btn_close")
+BACK_ENDS = ("/btn_back", *flow.BACK_ENDS)
 
 
 # ---------- what a step is called ----------
@@ -754,34 +754,20 @@ def popup_of(path):
 def popup_says(client, path):
     """What the popup around a button says (one text), or None when the mod can't tell."""
     name = popup_of(path)
-    r = client.send(f"texts {name}") if name else None
-    if not r or not r.startswith("ok "):
-        return None
-    try:
-        return str(json.loads(r[3:]))
-    except ValueError:
-        return None
-
-
-def _ok_json(r):
-    if not r or not r.startswith("ok "):
-        return None
-    try:
-        return json.loads(r[3:])
-    except ValueError:
-        return None
+    text = ok_json(client.send(f"texts {name}")) if name else None
+    return None if text is None else str(text)
 
 
 def row_at(client, e):
     """{list, row} of the list row under an element, or None."""
-    d = _ok_json(client.send(f"rowat {e['x']:.4f} {e['y']:.4f}"))
+    d = ok_json(client.send(f"rowat {e['x']:.4f} {e['y']:.4f}"))
     return d if isinstance(d, dict) else None
 
 
 def list_rows(client, x, y):
     """mod 1.3.4: {list, h, pos, rows: [{i, id, name, text}]} of the list at (x, y) - every row,
     on screen or not. None on an older mod or no list there."""
-    d = _ok_json(client.send(f"rows {x:.4f} {y:.4f}"))
+    d = ok_json(client.send(f"rows {x:.4f} {y:.4f}"))
     return d if isinstance(d, dict) and isinstance(d.get("rows"), list) else None
 
 
@@ -800,12 +786,7 @@ def _matches(screen, st):
 
 def _back_button(screen):
     """The Back button on top, else a close (in BACK_ENDS order)."""
-    usable = screen.usable()
-    for end in BACK_ENDS:
-        e = next((e for e in usable if e["path"].endswith(end)), None)
-        if e:
-            return e
-    return None
+    return flow.first_end(screen.usable(), BACK_ENDS)
 
 
 def _nearest(es, st):

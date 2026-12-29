@@ -14,6 +14,7 @@ import json
 import time
 
 import app_config
+import gamewin
 
 SETTINGS_FILE = app_config.APP_DIR / "ui_settings.json"
 NEEDS_MOD = (1, 3, 6)
@@ -26,11 +27,7 @@ PICTURE_AFTER, PICTURE_MAX = 5, 120    # minutes of nothing recognised before a 
 
 
 def _setting(key):
-    try:
-        d = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
-        return d.get(key) if isinstance(d, dict) else None
-    except (OSError, ValueError):
-        return None
+    return app_config.read_dict(SETTINGS_FILE).get(key)
 
 
 def keep_on():
@@ -53,10 +50,7 @@ def picture_after():
 def mod_ready(pong, needs=NEEDS_MOD):
     """The mod that answered this ping is new enough. (An unknown command makes an older mod
     close the connection, so it's never sent one.)"""
-    try:
-        return tuple(int(x) for x in (pong or "").split()[1].split(".")) >= needs
-    except (IndexError, ValueError):
-        return False
+    return gamewin.mod_version(pong) >= needs
 
 
 def parse(reply):

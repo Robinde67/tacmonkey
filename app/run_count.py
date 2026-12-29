@@ -14,9 +14,6 @@ x2 taps on one screen, a level-up or Peddler popup between them, a screen that s
 A counter step that starts a run (Go, Try Again: script_store.is_start_step) can't say a run
 finished, so a run that fails to start can count too; the player picked it. A start step pressed
 again within START_MIN s of the last counted one (AP ran out: Go, leaf, Go) is the same run.
-(Before 2.1.3 a start step only counted as a fallback when the mod ran: COUNTER_FALLBACK presses
-with no results screen, or no reply for MOD_GONE s. Results mode now has no step, so that path
-stays for the mod-gone case only.)
 """
 import json
 import time
@@ -28,14 +25,11 @@ RESULT_WINDOW = "/BattleResult(Clone)/"   # any tap there (EXP skip, missions) i
 RESULT_POLL = 1.0       # s between looks at the mod's list
 VISIT_GAP = 6.0         # s between two pieces of evidence that are two results screens
 START_MIN = 10.0        # s: a start step pressed again sooner is the same run (refused, x2)
-COUNTER_FALLBACK = 3    # start-step presses with no results screen seen: count on the step
 MOD_GONE = 15.0         # s of no reply from the mod: count on the start step instead
 LEFTOVER = 5.0          # s: a results screen up this soon after Start was the last session's
-RESULT_GAP = VISIT_GAP  # (1.9 name)
 
 
 counter_step = script_store.counter_step
-set_counter_step = script_store.set_counter_step
 counter_names = script_store.counter_names
 is_start_step = script_store.is_start_step
 
@@ -58,13 +52,6 @@ def results_showing(els):
                and results_path(e.get("path", "")) for e in els)
 
 
-def tap_path(reply):
-    """The pressed button's path from the mod's tap reply ("ok <path>"), else None."""
-    if not reply or not str(reply).startswith("ok "):
-        return None
-    return str(reply)[3:].split(" (", 1)[0].strip() or None
-
-
 class RunCounter:
     """Counts runs while a script plays. mode "results" (the mod is running) or "step"."""
 
@@ -80,7 +67,6 @@ class RunCounter:
         self.last_seen = None     # last evidence of a results screen
         self.started = True       # a run was started since (the next evidence is a new screen)
         self.last_start = None    # last start-step press that counted (step mode)
-        self.start_presses = 0    # start-step presses (results mode: for the fallback)
         self.gone_since = None    # the mod stopped answering at
         self.results = 0          # results screens seen
         self.paths = {}           # step -> the path its last mod tap pressed (for the log)
@@ -167,15 +153,4 @@ class RunCounter:
             self.started = self.ran = True           # the next results screen is a new run
         if name not in self.names:
             return 0
-        if self.mode == "step":
-            return self._start_counted(now)
-        self.start_presses += 1
-        if not self.results and self.start_presses >= COUNTER_FALLBACK:
-            self._fall_back(f"No results screen seen after {self.key} was pressed "
-                            f"{self.start_presses} times")
-            return self._start_counted(now)
-        return 0
-
-    def pressed(self, name):
-        """(1.9 name) press() without a path."""
-        return self.press(name)
+        return self._start_counted(now)   # (a step that counts: always step mode)

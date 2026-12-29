@@ -1,19 +1,14 @@
-"""Script files: share a script as one file, import one, and tidy numbered button names
-(tidy_buttons).
-"""
+"""Script files: share a script as one file, and import one."""
 
 import json
 import re
-import time
 from pathlib import Path
 
 from app_config import (
-    APP_DIR, BUTTON_DIR, DEFAULT_SCRIPT, EVERY_FILE, FLOW_FILE, REF_FILE, SCRIPTS_DIR,
-    SCRIPT_FILE, SPOTS_FILE, VERSION, cv2, np)
+    DEFAULT_SCRIPT, FLOW_FILE, REF_FILE, SPOTS_FILE, VERSION, cv2, np)
 from script_store import (
-    ACTIONS, NUMBERED, STEP_OPTIONS, _write_settings, counter_names, every_script_ids, group_key,
-    library, list_scripts, load_refs, priority_order, rank_steps, script_dir, script_settings,
-    step_map, step_options, step_sort, used_ids)
+    ACTIONS, BAD_CHARS, STEP_OPTIONS, _write_settings, counter_names, group_key, library,
+    list_scripts, load_refs, priority_order, script_dir, step_map, step_options, used_ids)
 from item_goal import add_goal, goal_image_path, load_goals, set_goal_image
 from flow_data import load_flow, load_spots, press_targets
 
@@ -23,7 +18,7 @@ SHARE_EXT = ".tacscript"   # a zip: manifest.json + images/<name>.png
 SHARE_FORMAT = 1
 SHARE_MAX_IMAGES = 400
 SHARE_MAX_IMAGE_BYTES = 5_000_000
-# a button name a file may bring: whatever the app lets you type (web_editor BAD_NAME: "ar!" is
+# a button name a file may bring: whatever the app lets you type (script_store.BAD_CHARS: "ar!" is
 # fine), so an exported script can always be imported again - and never a path or an odd character
 SHARE_NAME = re.compile(r'(?![ .])[^\\/:*?"<>|\x00-\x1f\x7f-\U0010ffff]{1,120}\Z')
 
@@ -224,7 +219,7 @@ def import_script(path, name=None):
                 flow[f"{a}>{b}"] = n
 
     wanted = str(name or manifest.get("name") or Path(path).stem)
-    wanted = "".join(c for c in wanted if c not in '\\/:*?"<>|').strip(" .") or "Imported"
+    wanted = "".join(c for c in wanted if c not in BAD_CHARS).strip(" .") or "Imported"
     if wanted == DEFAULT_SCRIPT:
         wanted = "Imported"
     script = free_script_name(wanted[:60])
@@ -286,133 +281,3 @@ def import_script(path, name=None):
     if manifest.get("app_version") and manifest["app_version"] != VERSION:
         notes.append(f"made with TACMonkey {manifest['app_version']} (you have {VERSION})")
     return script, len(decoded) + len(press_decoded), notes
-
-
-TIDY_WORDS = {"endquest": "end quest", "tryagain": "try again"}
-
-
-def tidy_name(name):
-    """06_go -> go, 01_quest_new_4 -> quest new 4, 09_endquest -> end quest (others unchanged)."""
-    base = NUMBERED.sub("", name)
-    if base == name:
-        return name
-    out = re.sub(r"\s+", " ", base.replace("_", " ")).strip()
-    for a, b in TIDY_WORDS.items():
-        out = re.sub(rf"\b{a}\b", b, out, flags=re.I)
-    return out or name
-
-
-def numbered_images():
-    """Pool ids of button images that still have an old number prefix (x_ markers aren't)."""
-    return [bid for bid, name, _, _, _ in library() if NUMBERED.match(name)]
-
-
-def tidy_buttons():
-    """Rename every numbered button image (06_go -> go) in buttons/ and every script, and
-    rewrite what points at them, so each script runs exactly as before: picks, run counter,
-    variant grouping, priority (the old number order is written out as the script's list),
-    step options (01 / 10 / 08), tap spots, learned arrows, every-script buttons.
-    A zip of buttons/ and scripts/ is saved first. Returns (images renamed, backup path)."""
-    import zipfile
-    homes = [h for h in list_scripts() if script_dir(h).is_dir()]
-    plan = {}   # home -> {old name: new name}
-    for home in homes:
-        names = [f.stem for f in script_dir(home).glob("*.png")]
-        taken = {n.lower() for n in names if not NUMBERED.match(n)}
-        renames = {}
-        for old in sorted(n for n in names if NUMBERED.match(n)):
-            new = base = tidy_name(old)
-            n = 2
-            while new.lower() in taken:
-                new, n = f"{base} {n}", n + 1
-            taken.add(new.lower())
-            renames[old] = new
-        if renames:
-            plan[home] = renames
-    if not plan:
-        return 0, None
-    backup = APP_DIR / f"buttons-backup-{time.strftime('%Y%m%d-%H%M%S')}.zip"
-    with zipfile.ZipFile(backup, "w", zipfile.ZIP_DEFLATED) as z:
-        for top in (BUTTON_DIR, SCRIPTS_DIR):
-            if top.is_dir():
-                for f in sorted(top.rglob("*")):
-                    if f.is_file() and "_old" not in f.relative_to(top).parts:
-                        z.write(f, f.relative_to(APP_DIR).as_posix())
-
-    def new_id(bid):
-        home, _, name = bid.partition("/")
-        return f"{home}/{plan.get(home, {}).get(name, name)}" if home in plan else bid
-
-    key_maps = {}
-    for script in homes:
-        settings = script_settings(script)
-        used = used_ids(script)
-        old_steps = step_map(script)
-        name_map = {}
-        for bid in used:
-            if bid not in ACTIONS:
-                home, _, name = bid.partition("/")
-                name_map[name] = plan.get(home, {}).get(name, name)
-        groups = {}
-        for bid in sorted(used):
-            name = bid.split("/", 1)[1]
-            if bid not in ACTIONS and not name.startswith("x_"):
-                groups.setdefault(group_key(name, old_steps), []).append(name)
-        key_map = {k: name_map[sorted(v)[0]] for k, v in groups.items() if k.isdigit()}
-        key_maps[script] = key_map
-        if not used and not (script_dir(script) / SCRIPT_FILE).exists():
-            continue
-        new_steps = {}
-        for key, names in groups.items():
-            nk = key_map.get(key, key)
-            for n in names:
-                if group_key(name_map[n]) != nk:
-                    new_steps[name_map[n]] = nk
-        old_order = rank_steps(step_sort(groups), priority_order(script))
-        opts = {key_map.get(k, k): sorted(v) for k, v in step_options(script).items()
-                if k in groups and (v or k in (settings.get("options") or {}))}
-        settings["use"] = sorted(new_id(i) for i in used)
-        settings.pop("off", None)
-        if "count_step" in settings:
-            settings["count_step"] = key_map.get(settings["count_step"], settings["count_step"])
-        else:
-            settings["count"] = sorted(name_map.get(n, n) for n in counter_names(script))
-        if new_steps:
-            settings["steps"] = dict(sorted(new_steps.items()))
-        else:
-            settings.pop("steps", None)
-        if old_order:
-            settings["order"] = [key_map.get(k, k) for k in old_order]
-        if opts:
-            settings["options"] = dict(sorted(opts.items()))
-        _write_settings(script, settings)
-        flow_file = script_dir(script) / FLOW_FILE
-        if flow_file.exists():
-            pairs, pressed = load_flow(script)
-            flow_file.write_text(json.dumps({
-                "pairs": {f"{name_map.get(a, a)}>{name_map.get(b, b)}": n
-                          for (a, b), n in pairs.items()},
-                "pressed": {name_map.get(k, k): n for k, n in pressed.items()}}, indent=2))
-    for home in homes:   # tap spots (keyed by step) and capture widths (keyed by image)
-        folder = script_dir(home)
-        spots_file = folder / SPOTS_FILE
-        if spots_file.exists():
-            spots = json.loads(spots_file.read_text())
-            km = key_maps.get(home, {})
-            spots_file.write_text(json.dumps({km.get(k, k): v for k, v in spots.items()},
-                                             indent=2))
-        if home in plan:
-            refs = load_refs(folder)
-            (folder / REF_FILE.name).write_text(json.dumps(
-                {plan[home].get(k, k): v for k, v in refs.items()}, indent=2))
-    every = every_script_ids()
-    if every:
-        EVERY_FILE.write_text(json.dumps(sorted(new_id(i) for i in every), indent=2),
-                              encoding="utf-8")
-    count = 0
-    for home, renames in plan.items():
-        folder = script_dir(home)
-        for old, new in renames.items():
-            (folder / f"{old}.png").rename(folder / f"{new}.png")
-            count += 1
-    return count, backup

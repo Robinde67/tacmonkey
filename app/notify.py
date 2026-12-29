@@ -10,8 +10,8 @@ import threading
 import time
 from ctypes import wintypes
 
-NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
-NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 0x1, 0x2, 0x4, 0x10
+NIM_ADD, NIM_DELETE = 0, 2
+NIF_ICON, NIF_TIP, NIF_INFO = 0x2, 0x4, 0x10
 NIIF_INFO, NIIF_USER, NIIF_LARGE_ICON = 0x1, 0x4, 0x20
 HWND_MESSAGE = wintypes.HWND(-3)
 IDI_APPLICATION = 32512

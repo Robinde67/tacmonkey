@@ -135,7 +135,7 @@ def script_steps(script=None):
     """The steps this script's picked images make up (markers and built-ins left out), in plain
     sort order - the starting point that priority_order reorders."""
     steps = step_map(script)
-    names = [i.split("/", 1)[1] for i in used_ids(script) if i not in ACTIONS]
+    names = used_names(script)
     return step_sort({group_key(n, steps) for n in names if not n.startswith("x_")})
 
 
@@ -290,6 +290,11 @@ def used_ids(script=None):
     return [i for i in ids if i.split("/", 1)[1] not in off]
 
 
+def used_names(script=None):
+    """The names of the pictures this script uses (built-in actions left out)."""
+    return [i.split("/", 1)[1] for i in used_ids(script) if i not in ACTIONS]
+
+
 def freeze_use(script=None):
     """Write the script's current picks to its script.json, so later additions don't change them."""
     settings = script_settings(script)
@@ -326,7 +331,7 @@ def counter_step(script=None):
     if isinstance(old, list):
         keys = [group_key(n, steps) for n in old if isinstance(n, str)]
         return keys[0] if keys else None
-    names = [i.split("/", 1)[1] for i in used_ids(script) if i not in ACTIONS]
+    names = used_names(script)
     return next((COUNT_BUTTON for n in names if group_key(n, steps) == COUNT_BUTTON), None)
 
 
@@ -347,7 +352,7 @@ def counter_names(script=None, templates=None):
     if templates is not None:
         names = [name for name, _, _ in templates]
     else:  # from the picks, not load_templates(): that stops on a script with nothing picked
-        names = [i.split("/", 1)[1] for i in used_ids(script) if i not in ACTIONS]
+        names = used_names(script)
     steps = step_map(script)
     return {name for name in names if group_key(name, steps) == key}
 
@@ -413,9 +418,25 @@ def used_actions(script=None):
     return [i for i in used_ids(script) if i in ACTIONS]
 
 
+_pictures = {}   # path -> ((saved at, size), image): a picture is decoded again only once it changed
+
+
+def _picture(f):
+    """A button picture (shared by everyone who asks: never drawn on)."""
+    st = f.stat()
+    stamp = st.st_mtime_ns, st.st_size
+    kept = _pictures.get(f)
+    if kept is None or kept[0] != stamp:
+        img = cv2.imread(str(f))
+        if img is None:   # half written, or not a picture: looked at again next time
+            return None
+        kept = _pictures[f] = stamp, img
+    return kept[1]
+
+
 def _load_folder(folder):
     refs = load_refs(folder)
-    return [(f.stem, cv2.imread(str(f)), refs.get(f.stem)) for f in sorted(folder.glob("*.png"))]
+    return [(f.stem, _picture(f), refs.get(f.stem)) for f in sorted(folder.glob("*.png"))]
 
 
 def group_templates(templates, order=None, steps=None):

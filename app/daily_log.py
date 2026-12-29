@@ -25,12 +25,7 @@ class RunLog:
     def __init__(self, path=None):
         self.path = path or FILE
         self.day, self._mine, self._seen, self._closed = game_day(), {}, {}, []
-        try:
-            d = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
-        if not isinstance(d, dict):
-            return
+        d = app_config.read_dict(self.path)
         if d.get("day") == self.day and isinstance(d.get("mine"), dict):
             self._mine = {k: v for k, v in d["mine"].items() if _count(v)}
             self._closed = [k for k in d.get("closed") or [] if isinstance(k, str)] \

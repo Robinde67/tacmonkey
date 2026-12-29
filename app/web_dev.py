@@ -5,17 +5,19 @@ Its files: box_draft.json (scanned, not published yet),
 dev.json (the GitHub token, never sent to the page), the live box_events.json. Scans and
 publishes run as a job on the Runner (Stop / F9 work, one thing at a time).
 """
+import copy
 import json
 import tempfile
 from pathlib import Path
 
 import live_data
 import script_store
+from box_setup import KIND_NAMES
 
 LIST_NAMES = {"boss battle list": "Boss Battle Quest", "archive": "Event Archives",
               "genesis list": "Genesis", "event list": "Event Quest"}
-KIND_NAMES = {"event": "Events", "archive": "Archive", "genesis": "Genesis"}
 TABS = ("Hard", "Extra", "Normal")
+NO_TOKEN = {"error": "Save your GitHub token first (right column)"}
 
 
 def public(ev):
@@ -49,7 +51,7 @@ class DevMixin:
         ev = draft["events"].get(eid)
         if ev is None and create:
             live = self._live().get("events", {}).get(eid)
-            ev = draft["events"][eid] = (json.loads(json.dumps(live)) if live else
+            ev = draft["events"][eid] = (copy.deepcopy(live) if live else
                                          {"name": "", "quests": []})
         return ev if ev is not None else self._live().get("events", {}).get(eid)
 
@@ -311,7 +313,7 @@ class DevMixin:
     def dev_publish(self, eid):
         token = self._need_token()
         if not token:
-            return {"error": "Save your GitHub token first (right column)"}
+            return NO_TOKEN
         draft = self._draft()
         ev = self._dev_event(eid, draft)
         if not ev or not ev.get("quests"):
@@ -329,7 +331,7 @@ class DevMixin:
     def dev_take_off(self, eid):
         token = self._need_token()
         if not token:
-            return {"error": "Save your GitHub token first (right column)"}
+            return NO_TOKEN
         if eid not in self._live().get("events", {}):
             return {"error": "That event isn't live"}
         return self._dev_job(f"Dev: taking {eid} off", lambda r: self._published(
@@ -338,7 +340,7 @@ class DevMixin:
     def dev_order_publish(self):
         token = self._need_token()
         if not token:
-            return {"error": "Save your GitHub token first (right column)"}
+            return NO_TOKEN
         order = list(self._dev_order())
         if self._live().get("order") == order:
             return {"error": "That order is already live"}
@@ -350,7 +352,7 @@ class DevMixin:
         import script_share
         token = self._need_token()
         if not token:
-            return {"error": "Save your GitHub token first (right column)"}
+            return NO_TOKEN
         if script not in script_store.list_scripts():
             return {"error": f"There's no script '{script}'"}
 
@@ -367,7 +369,7 @@ class DevMixin:
     def dev_unpush(self, sid):
         token = self._need_token()
         if not token:
-            return {"error": "Save your GitHub token first (right column)"}
+            return NO_TOKEN
         if sid not in (self._live().get("scripts") or {}):
             return {"error": "That script isn't pushed"}
         return self._dev_job("Dev: removing a pushed script", lambda r: self._published(
