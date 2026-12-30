@@ -273,6 +273,16 @@ class Installer:
         if is_running(APP_EXE):
             raise RuntimeError("TACMonkey is running - close it first.")
         folder.mkdir(parents=True, exist_ok=True)
+        wv = folder / "webview" / "EBWebView"
+        if wv.is_dir():
+            wv_backup = wv.with_name("EBWebView.backup")
+            if wv_backup.exists():
+                shutil.rmtree(wv_backup, ignore_errors=True)
+            try:
+                wv.rename(wv_backup)
+                self.say("Backed up webview\\EBWebView to EBWebView.backup.")
+            except OSError as e:
+                self.say(f"Couldn't back up EBWebView ({e}) - continuing.")
         old = folder / "_internal"
         if old.is_dir():  # program files only; buttons, scripts and settings stay
             shutil.rmtree(old)

@@ -111,7 +111,8 @@ class PartyMixin:
             if not anchor:
                 return False
             self.send(f"scroll {anchor['x']:.4f} {anchor['y']:.4f} {1 - step / 6:.3f}")
-            self.sleep(0.4)
+            self.sleep(0.15)
+        return False
 
     def set_party(self, name):
         """On a team screen: make `name` the party (nothing to do when it already is)."""

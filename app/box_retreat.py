@@ -214,7 +214,7 @@ class RetreatMixin:
             if ok:
                 self.sleep(SETTLE)     # pressed at once it doesn't take
                 self.press(ok, "the stage's OK")
-                self.gone(ok, 4)
+                self.wait_for(lambda: any("PartyEditor2" in e["path"] and e["path"].endswith("/go") for e in self.elements(usable=True)) or not self.on_top(STAGE_OK_END, STAGE_WINDOW), 4)
             elif not self.dismiss_popup():
                 self.sleep(0.5)
         raise Moved(f"{name}: its window didn't come back after the retreat - opening the stage again")

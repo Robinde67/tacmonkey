@@ -152,13 +152,20 @@ def grab(name, script=None):
     frame = capture(hwnd, region)
     if frame is None:
         sys.exit("Captured a black frame - make sure the game is open and not minimized.")
+    fh, fw = frame.shape[:2]
+    scale = 0.8
+    view = cv2.resize(frame, (int(fw * scale), int(fh * scale)), interpolation=cv2.INTER_AREA)
     x, y, w, h = cv2.selectROI("Drag a box around the button, ENTER to save, C to cancel",
-                               frame, showCrosshair=False)
+                               view, showCrosshair=False)
     cv2.destroyAllWindows()
     if w == 0 or h == 0:
         sys.exit("Cancelled.")
-    out = save_image(script, name, frame[y:y + h, x:x + w], frame.shape[1])
-    print(f"Saved {out} (grabbed at window width {frame.shape[1]})")
+    x0, y0 = int(round(x / scale)), int(round(y / scale))
+    x1, y1 = min(fw, int(round((x + w) / scale))), min(fh, int(round((y + h) / scale)))
+    if x1 <= x0 or y1 <= y0:
+        sys.exit("Cancelled.")
+    out = save_image(script, name, frame[y0:y1, x0:x1], fw)
+    print(f"Saved {out} (grabbed at window width {fw})")
     return out
 
 
@@ -396,11 +403,18 @@ def every_script_groups(templates):
 # picks them in Customize like any button. They're checked before the images on every scan.
 ACTION_HOME = "Built-in"
 AP_REFILL = f"{ACTION_HOME}/ap_refill"
-ACTIONS = {AP_REFILL: ("AP refill - Alchemy Drops",
-                       "When the Replenish AP window is open: picks Alchemy Drops, sets the "
-                       "amount from the main window's AP refill row (7 unless changed; fewer if "
-                       "the game caps it), OK, OK. Stops the farm when a leaf limit is reached. "
-                       "Needs the mod.")}
+RETREAT_GOAL = f"{ACTION_HOME}/retreat_goal"
+ACTIONS = {
+    AP_REFILL: ("AP refill - Alchemy Drops",
+                "When the Replenish AP window is open: picks Alchemy Drops, sets the "
+                "amount from the main window's AP refill row (7 unless changed; fewer if "
+                "the game caps it), OK, OK. Stops the farm when a leaf limit is reached. "
+                "Needs the mod."),
+    RETREAT_GOAL: ("Retreat until item goal drops",
+                   "In battles: reads what the battle will drop (mod 1.3.6) and retreats "
+                   "at once when none of the script's named Item goals is in it, so the "
+                   "script starts the quest again. Needs the mod."),
+}
 ACTION_CHECK = 1.0  # seconds between checks for an action's screen
 REFILL_TRIES = 3    # AP refills in a row that may fail before the run ends
 

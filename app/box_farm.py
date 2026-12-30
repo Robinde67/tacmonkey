@@ -577,7 +577,7 @@ class BoxFarm(genesis_farm.GenesisFarm):
         # the node where it was last seen (this run, else the scan's spot): the popup names the
         # stage, so a wrong spot is noticed; then the map is searched (it may have moved)
         spot = self.spots.get(node["iname"]) or (tuple(q["spot"]) if q.get("spot") else None)
-        if not spot or not ms.open_stage(node, spot, wait=2.5):
+        if not spot or not ms.open_stage(node, spot, wait=0.5):
             ms.close_popups()
             self.spots = ms.node_spots(step=0.045)
             spot = self.spots.get(node["iname"])

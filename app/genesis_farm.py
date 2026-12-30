@@ -492,10 +492,13 @@ class GenesisFarm(ModClient):
                     self.log("  A question was showing - Cancel")
                 self.tap((ok["x"], ok["y"]))
             elif "GenesisQuestConfirm" in here or "QuestDetail" in here:
+                # Wait until the popup's own buttons are active and done sliding in
+                self.wait_for(lambda: any(("GenesisQuestConfirm" in e["path"] or "QuestDetail" in e["path"])
+                                          and e["top"] and e["on"] for e in self.elements()), 1.0)
                 self.tap(OUTSIDE)
             else:
                 return
-            self.wait_for(lambda: self.probe(OUTSIDE) != here, 2.5)
+            self.wait_for(lambda: self.probe(OUTSIDE) != here, 0.6)
             self.sleep(SETTLE)
 
     def notice(self):
@@ -512,7 +515,7 @@ class GenesisFarm(ModClient):
     def open_chapter(self, iname):
         self.go_genesis()
         self.send(f"scroll {LIST_X} {SLOTS[1]} 1")
-        self.sleep(0.4)
+        self.sleep(0.2)
         for _ in range(9):
             for y in SLOTS:
                 if self.chapter_in_slot(y) == iname:
@@ -539,7 +542,7 @@ class GenesisFarm(ModClient):
                 self.wait_for(lambda: self.inspect(DIFF) != pics, 2.5)
                 self.sleep(SETTLE)   # the nodes redraw
             else:
-                self.sleep(0.5)
+                self.sleep(0.2)
         raise RuntimeError(f"couldn't switch the map to {self.label}")
 
     def popup_title(self):
@@ -586,7 +589,7 @@ class GenesisFarm(ModClient):
             if not btn:
                 return v
             self.press(btn)
-            self.sleep(0.4)
+            self.sleep(0.08)
             if self.slider_value() == v:   # didn't move: limit reached
                 return v
         return self.slider_value()
@@ -1066,7 +1069,7 @@ class GenesisFarm(ModClient):
                 continue
             if not self.dismiss_popup():
                 close_popups()
-            self.sleep(0.5)
+            self.sleep(0.15)
         raise RuntimeError(f"{name}: didn't get back to the event after playing")
 
     def back_to_map(self, key, on_map, close_popups):

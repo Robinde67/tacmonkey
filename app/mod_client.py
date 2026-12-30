@@ -108,7 +108,8 @@ class ModClient:
 
     @staticmethod
     def texts(reply):
-        return [t.replace("\xa0", " ").strip() for t in re.findall(r"text:([^,\]]*)", reply)]
+        pattern = r"text:([^,\]]*)" if "QuestResultTreasureNode" in reply else r"text:(.*?)(?=, text:|\])"
+        return [t.replace("\xa0", " ").strip() for t in re.findall(pattern, reply)]
 
     def sleep(self, s):
         if self.stop.wait(s):

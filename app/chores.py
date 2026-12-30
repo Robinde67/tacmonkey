@@ -149,6 +149,8 @@ def options_text(st):
         out.append("row found by its id")
     if st.get("spends"):
         out.append("allowed to spend (never gems)" if st.get("allow") else "needs your OK")
+    if st.get("retreat_items"):
+        out.append(f"retreats until {' or '.join(st['retreat_items'])} drops")
     return " · ".join(out)
 
 
@@ -444,9 +446,18 @@ def save(name, steps, cid=None, tried=None, start=None):
 
 
 # edits that change what is pressed: the chore has to be tried again before My Day plays it
-CHANGES_PLAY = {"remove", "move", "append", "set", "start"}
-SETTABLE = ("find", "pick", "optional", "repeat", "fail", "allow", "delay")
+CHANGES_PLAY = {"remove", "move", "append", "insert", "set", "start"}
+SETTABLE = ("find", "pick", "optional", "repeat", "fail", "allow", "delay", "retreat_items")
 
+def is_go_step(st):
+    """True when the step presses Go / starts a battle."""
+    if st.get("do") != "press":
+        return False
+    path = str(st.get("path") or "").lower()
+    if path.endswith("/go") or "partyeditor" in path and path.endswith("go"):
+        return True
+    label = guard.clean(st.get("name") or st.get("text") or button_name(path)).lower()
+    return label in ("go", "go!")
 
 def _set(st, key, value):
     """One of a step's own settings (SETTABLE); EditError when it doesn't fit the step."""
@@ -513,6 +524,14 @@ def _set(st, key, value):
             st["allow"] = True
         else:
             st.pop("allow", None)
+    elif key == "retreat_items":
+        if not is_go_step(st):
+            raise EditError("retreat-until-drop can only be set on the Go step")
+        items = list(dict.fromkeys(guard.clean(x)[:80] for x in (value or []) if guard.clean(x)))
+        if items:
+            st["retreat_items"] = items
+        else:
+            st.pop("retreat_items", None)
     else:
         raise EditError(f"unknown setting {key!r}")
 
@@ -570,12 +589,18 @@ def edit(cid, op, i=None, value=None, key=None):
         if not more:
             raise EditError("nothing was recorded to add")
         steps += more
+    elif op == "insert":
+        more = [s for s in (value or []) if isinstance(s, dict) and s.get("do")]
+        if not more:
+            raise EditError("nothing was recorded to add")
+        at = max(0, min(len(steps), int(i or 0)))
+        steps[at:at] = more
     elif op == "set":
         _set(steps[step(i)], key, value)
     else:
         raise EditError(f"unknown edit {op!r}")
     save(name, steps, cid, start=start,
-         tried=False if op in CHANGES_PLAY and not (op == "set" and key == "delay") else None)
+         tried=False if op in CHANGES_PLAY and not (op == "set" and key in ("delay", "retreat_items")) else None)
     return load(cid)
 
 
@@ -698,7 +723,7 @@ def clean_steps(steps):
         name = guard.clean(st.get("name"))[:40]
         if name:
             p["name"] = name
-        for key in ("find", "pick", "optional", "repeat", "fail", "delay"):
+        for key in ("find", "pick", "optional", "repeat", "fail", "delay", "retreat_items"):
             if key in st:
                 try:
                     _set(p, key, st[key])
@@ -1290,6 +1315,29 @@ def _failed_at(e, names, start):
     return names.index(step) if step in names else None
 
 
+_ACTIVE = {"cid": None, "step": 0, "run": None}
+
+
+def active_chore():
+    """{"cid", "step", "step_name"} of the chore currently running/paused, or None."""
+    if not _ACTIVE["cid"]:
+        return None
+    return {"cid": _ACTIVE["cid"], "step": _ACTIVE["step"], "step_name": _ACTIVE.get("step_name") or ""}
+
+
+def reload_active(cid, jump_to):
+    """While paused, reload the active chore from disk and set its next step index to jump_to."""
+    run = _ACTIVE.get("run")
+    if not run or _ACTIVE.get("cid") != cid:
+        return
+    fresh = load(cid)
+    steps = fresh["steps"]
+    names = [f"{i + 1}. {describe(st)}" for i, st in enumerate(steps)]
+    idx = max(0, int(jump_to))
+    entry = (names[idx],) if idx < len(names) else ()
+    run._reloaded = (flow_of(fresh, _ACTIVE.get("ask"), _ACTIVE.get("interrupts"), min(idx, max(0, len(steps) - 1))), entry)
+
+
 def play(chore, client, ask=None, interrupts=None, recorder=None, on_fail=None):
     """Play a chore on client (a farm with send). Returns the last step's name; FlowError when it
     can't go on (kind "refused" for the guard / a price, "missing", "timeout" ...).
@@ -1298,11 +1346,63 @@ def play(chore, client, ask=None, interrupts=None, recorder=None, on_fail=None):
     steps = chore["steps"]
     names = [f"{i + 1}. {describe(st)}" for i, st in enumerate(steps)]
     start, retried = 0, set()
-    while True:
+    _ACTIVE.update(cid=chore.get("id"), step=0, run=None, ask=ask, interrupts=interrupts)
+    retreat_idx = next((i for i, st in enumerate(steps) if st.get("retreat_items")), None)
+    retreater = None
+    if retreat_idx is not None:
+        import farm_retreat
+        import gamewin
+        if farm_retreat.mod_ready(gamewin.mod_status()):
+            retreater = farm_retreat.FarmRetreat(
+                client.send,
+                lambda: client.elements(),
+                client.log,
+                client.stop,
+            )
+    try:
+      while True:
         run = flow.Run(client, flow_of(chore, ask, interrupts, start), recorder=recorder)
+        _ACTIVE["run"] = run
+
+        def _track(w, _names=names, _steps=steps):
+            for n in w:
+                base = n[:-len(AGAIN)] if n.endswith(AGAIN) else n
+                if base in _names:
+                    idx = _names.index(base)
+                    _ACTIVE["step"] = idx
+                    _ACTIVE["step_name"] = describe(_steps[idx]) if idx < len(_steps) else ""
+                    break
+        
+        run.on_step = _track
+        if retreater is not None and retreat_idx >= start:
+            want_items = list(steps[retreat_idx]["retreat_items"])
+            orig_act = run.steps[names[retreat_idx]].act
+
+            def wrapped_act(r, m, _act=orig_act, _want=want_items):
+                _act(r, m)
+                end = r.now() + 30.0
+                while r.now() < end and not client.stop.is_set():
+                    if retreater.check(_want):
+                        raise flow.FlowError(f"{chore.get('name') or 'Chore'}: retreated (no {' or '.join(_want)})",
+                                             r.trace, names[retreat_idx], "retreat")
+                    # If drops parsed and kept the battle, stop waiting
+                    parsed = farm_retreat.parse_battle_items(client.send("drops"))
+                    if parsed and parsed[0] == retreater.old_battle and parsed[1]:
+                        break
+                    r.sleep(0.25)
+
+            run.steps[names[retreat_idx]].act = wrapped_act
         try:
             return run.run()
         except flow.FlowError as e:
+            if e.kind == "retreat" and retreat_idx is not None:
+                # If retreating returned to the map popup (QuestConfirm), step back to the OK step before Go
+                els = client.elements(usable=True)
+                if retreat_idx > 0 and any("QuestConfirm" in el["path"] for el in els):
+                    start = retreat_idx - 1
+                else:
+                    start = retreat_idx
+                continue
             k = _failed_at(e, names, start)
             if k is None or k >= len(steps) or e.kind == "refused":
                 raise
@@ -1331,3 +1431,5 @@ def play(chore, client, ask=None, interrupts=None, recorder=None, on_fail=None):
                 continue
             raise flow.FlowError(f"{chore.get('name') or 'Chore'}: {why}", e.trace, e.step,
                                  e.kind)
+    finally:
+        _ACTIVE.update(cid=None, step=0, run=None, ask=None, interrupts=None)

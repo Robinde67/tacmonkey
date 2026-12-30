@@ -145,7 +145,7 @@ class EventScanner(ModClient):
                 if not b:
                     raise RuntimeError("not on an event screen - open Quest > Event first")
                 self.tap((b["x"], b["y"]))
-            self.sleep(2.0)
+            self.sleep(0.5)
         raise RuntimeError("couldn't get back to the event list")
 
     # ---------- event list ----------
@@ -153,7 +153,7 @@ class EventScanner(ModClient):
         anchor = self.find(which + "/contents/viewport/list/")
         if anchor:
             self.send(f"scroll {anchor['x']:.4f} {anchor['y']:.4f} {v}")
-            self.sleep(0.6)
+            self.sleep(0.15)
 
     def visible_events(self):
         out = {}
@@ -163,9 +163,9 @@ class EventScanner(ModClient):
                 out.setdefault(m.group(1), e)
         return out
 
-    walk_at, walk_step = 1.0, 0.1   # where the last walk got to, and how far its stops were apart
+    walk_at, walk_step = 1.0, 0.25   # where the last walk got to, and how far its stops were apart
 
-    def walk_events(self, step=0.1, least=0.0125, start=1.0, end=0.0):
+    def walk_events(self, step=0.25, least=0.0125, start=1.0, end=0.0):
         """Scroll the event list from top to bottom: (scroll value, visible_events()) at each
         stop. 2.5.3: a stop that shows none of the banners of the one before went too far - on a
         long list (Event Quest, ~30 banners) a tenth of it is more than the screen shows, and a
@@ -225,7 +225,7 @@ class EventScanner(ModClient):
                     seen.append(name)
         return seen
 
-    def settled_event(self, name, hold=0.5, timeout=4.0):
+    def settled_event(self, name, hold=0.1, timeout=4.0):
         """The event's list entry once it stays in the same place for `hold` s (a list that has
         just opened, from the home screen say, is still sliding in), or None."""
         last, since, end = None, time.time(), time.time() + timeout

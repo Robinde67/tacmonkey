@@ -112,11 +112,11 @@ class Box:
                                   key=lambda kv: -int(kv[0][2:])))   # newest chapter first
         self._stages = {eid: self._event_stages(eid, ev)
                         for eid, ev in self.live.get("events", {}).items()}
-        self.chapters = {}   # {"gen16": its name}, in story order
+        self.chapters = {}   # {"gen16": its name}, newest chapter first
         found = {}
         for st in genesis_farm.plan(self.gdata, list(self.gdata)):
             found.setdefault((st["chapter"], st["chapter_name"]), []).append(st)
-        for (n, name), stages in sorted(found.items()):
+        for (n, name), stages in sorted(found.items(), key=lambda kv: -kv[0][0]):
             self.chapters[f"gen{n}"] = chapter_title(name)
             self._stages[f"gen{n}"] = self._chapter_stages(stages)
         self.in_events = {}   # {unit: the events it drops in}
