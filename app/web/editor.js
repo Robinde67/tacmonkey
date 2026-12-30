@@ -62,8 +62,8 @@ R.customize = d => {
       `<div style="min-width:0"><div class="t">${esc(x.title)}${x.counter ? '<span class="chip p">run</span>' : ""}</div><div class="d" ${x.never ? 'style="color:var(--yel)"' : ""}>${esc(bits.join(" · "))}</div></div>` +
       `<div class="tm"><span class="mv"><button data-act="czup" data-k="${esc(x.key)}" aria-label="Move up" ${k ? "" : "disabled"}>▲</button><button data-act="czdown" data-k="${esc(x.key)}" aria-label="Move down" ${k < d.steps.length - 1 ? "" : "disabled"}>▼</button></span>${img(x.looks[0] && x.looks[0].pic, "thumb")}</div></div>`;
   }).join("");
-  const built = d.builtins.map(b => `<div class="row"><span class="pos">–</span><i class="bar" style="background:var(--${b.on ? "grn" : "off"})"></i><div style="min-width:0"><div class="t">AP refill · Alchemy Drops</div><div class="d">built in · when the AP window shows</div></div>` +
-    `<div class="tm">${tg("czbuiltin", b.on, "", `data-k="${esc(b.id)}" aria-label="AP refill on"`)}</div></div>`).join("");
+  const built = d.builtins.map(b => `<div class="row"><span class="pos">–</span><i class="bar" style="background:var(--${b.on ? "grn" : "off"})"></i><div style="min-width:0"><div class="t">${esc(b.name)}</div><div class="d" title="${esc(b.about)}">built in · ${esc(b.about)}</div></div>` +
+    `<div class="tm">${tg("czbuiltin", b.on, "", `data-k="${esc(b.id)}" aria-label="${esc(b.name)} on"`)}</div></div>`).join("");
   const every = d.every.map(b => `<div class="row"><span class="pos">–</span><i class="bar" style="background:var(--off)"></i><div style="min-width:0"><div class="t">${esc(b.name)}</div><div class="d">${esc(b.home)} · in every script</div></div><div class="tm"><button class="btn sm" data-act="czeveryoff" data-k="${esc(b.id)}">Stop</button>${img(b.pic, "thumb")}</div></div>`).join("");
   const marks = d.markers.map(b => `<div class="row"><span class="pos">–</span><i class="bar" style="background:var(--off)"></i><div style="min-width:0"><div class="t">${esc(b.name)}</div><div class="d">only looked at, never pressed</div></div><div class="tm"><button class="btn sm" data-act="czrmlook" data-k="${esc(b.id)}">Remove</button>${img(b.pic, "thumb")}</div></div>`).join("");
   const tower = `<section class="tower"><div class="th"><span class="crumb"><button data-act="czback">‹ Scripts</button><b>${esc(d.script)}</b></span><span>${d.steps.length} step${d.steps.length === 1 ? "" : "s"} · top wins</span></div>` +
@@ -236,17 +236,17 @@ let czDrag = null;
 document.addEventListener("dragstart", e => { const r = e.target.closest && e.target.closest("#czlist .row[draggable]"); if (!r) return;
   czDrag = r.dataset.k; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", czDrag); });
 document.addEventListener("dragover", e => { if (!czDrag) return; const r = e.target.closest && e.target.closest("#czlist .row[draggable]");
-  dropOff("#czlist");
-  if (!r) return; e.preventDefault(); r.classList.add("drop"); r.classList.toggle("after", lowerHalf(e, r)); });
+  document.querySelectorAll("#czlist .row.drop").forEach(x => x.classList.remove("drop", "after"));
+  if (!r) return; e.preventDefault(); const after = e.clientY > r.getBoundingClientRect().top + r.offsetHeight / 2; r.classList.add("drop"); r.classList.toggle("after", after); });
 document.addEventListener("drop", e => { if (!czDrag) return; e.preventDefault();
   const r = e.target.closest && e.target.closest("#czlist .row[draggable]"), key = czDrag; czDrag = null;
-  dropOff("#czlist");
+  document.querySelectorAll("#czlist .row.drop").forEach(x => x.classList.remove("drop", "after"));
   if (!r || r.dataset.k === key) return;
   const keys = S.data.customize.steps.map(s => s.key), from = keys.indexOf(key);
-  let to = keys.indexOf(r.dataset.k) + (lowerHalf(e, r) ? 1 : 0);
+  let to = keys.indexOf(r.dataset.k) + (e.clientY > r.getBoundingClientRect().top + r.offsetHeight / 2 ? 1 : 0);
   if (to > from) to--;
   S.cz.sel = key; czCall("cz_move", key, to); });
-document.addEventListener("dragend", () => { czDrag = null; dropOff("#czlist"); });
+document.addEventListener("dragend", () => { czDrag = null; document.querySelectorAll("#czlist .row.drop").forEach(x => x.classList.remove("drop", "after")); });
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape" || $(".menu") || $(".ask")) return;
   if (S.czp || S.czlib || S.dp) { S.czp = S.czlib = S.dp = null; draw(); }
@@ -324,7 +324,7 @@ function devPortraits() {
 let dpTimer = null;
 document.addEventListener("input", e => {
   if (e.target.id === "dpq") { S.dp.q = e.target.value; clearTimeout(dpTimer);
-    dpTimer = setTimeout(async () => { S.dp.list = await call("dev_portraits", S.dp.q); draw(); }, 200); }
+    dpTimer = setTimeout(async () => { S.dp.list = await call("dev_portraits", S.dp.q); draw(); const q = $("#dpq"); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 200); }
   if (e.target.id === "devplace") S.dev.old.place = e.target.value;
   if (e.target.id === "devtitle") S.dev.old.title = e.target.value;
 });
@@ -397,30 +397,25 @@ function shardsPop() {
   const tot = all.reduce((a, u) => a + u.n, 0);
   const rows = list.map(u => `<div class="shr">${u.pic && D.pics[u.pic] ? `<img src="${D.pics[u.pic]}" alt="">` : `<span class="noimg">${esc(u.unit.slice(0, 2).toUpperCase())}</span>`}` +
     `<div><b>${esc(u.unit)}</b><small>${esc(P.src ? "" : u.from.join(" · "))}</small></div><span class="n">×${u.n}</span></div>`).join("");
-  const empty = D.sources.length ? "No unit matches." : D.before ? "No shards from the box farm yesterday."
-    : "No box farm yet today. The shards show here as stages finish; a new day (00:00 GMT) starts it empty.";
-  const day = D.before ? "Shards yesterday" : "Shards today";
-  const evs = D.events.map(e => { const c = e.done >= e.of ? "grn" : e.some ? "yel" : D.before ? "red" : "", s = e.done >= e.of ? "Done" : e.some ? `${e.done} of ${e.of} stages` : D.before ? "Not done" : "To do";
-    return `<li class="${c}"><b title="${esc(e.name)}">${esc(e.name)}</b><span>${s}</span></li>`; }).join("");
-  return `<div class="ovl" data-act="bshbg"><div class="pk shp" role="dialog" aria-modal="true" aria-label="${day}"><div class="pkh"><h2>${day}</h2><span>${tot} shard${tot === 1 ? "" : "s"} · ${all.length} unit${all.length === 1 ? "" : "s"}</span>` +
-    `<div class="seg" role="group" aria-label="Day"><button data-act="bshday" aria-pressed="${!D.before}">Today</button><button data-act="bshday" data-k="1" aria-pressed="${D.before}">Yesterday</button></div></div>` +
-    (evs ? `<ul class="she scroll" aria-label="Events">${evs}</ul>` : "") +
+  const empty = !D.sources.length ? "No box farm yet today. The shards show here as stages finish; a new day (00:00 GMT) starts it empty."
+    : "No unit matches.";
+  return `<div class="ovl" data-act="bshbg"><div class="pk shp" role="dialog" aria-modal="true" aria-label="Shards today"><div class="pkh"><h2>Shards today</h2><span>${tot} shard${tot === 1 ? "" : "s"} · ${all.length} unit${all.length === 1 ? "" : "s"}</span></div>` +
     `<div class="shf"><input class="inp" id="bshq" value="${esc(P.q)}" placeholder="Search units" autocomplete="off" style="flex:1">` +
     `<select class="inp" data-in="bshsrc" aria-label="Chapter"><option value="">Every event and chapter</option>${D.sources.map(x => `<option value="${esc(x.name)}" ${x.name === P.src ? "selected" : ""}>${esc(x.name)} · ${x.total}</option>`).join("")}</select></div>` +
     `<div class="pkbody" style="grid-template-columns:minmax(0,1fr)"><div class="pkr scroll shl">${rows || `<div class="empty">${empty}</div>`}</div></div>` +
     `<div class="pkf"><span class="mut">Box events and Genesis Hard, ${esc(D.day)} (game day)</span><span class="sp"></span><button class="btn" data-act="bshclose">Close</button></div></div></div>`;
 }
+const boxSet = v => { if (v) { S.data.box = v; draw(); } };
 Object.assign(ACT, {
   bshards: async () => { S.bsh = {q: "", src: "", data: await call("box_shards")}; draw(); $("#bshq")?.focus(); },
-  bshday: async (a, k) => { S.bsh.data = await call("box_shards", !!k); S.bsh.src = ""; draw(); $(`[data-act="bshday"][aria-pressed="true"]`)?.focus(); },
   bshclose: () => { S.bsh = null; draw(); },
   bshbg: (a, k, d, e) => { if (e.target === a) { S.bsh = null; draw(); } },
 });
 Object.assign(CHG, {
-  bparty: el => boxDo("box_party", el.value),
+  bparty: async el => boxSet(await call("box_party", el.value)),
   bshsrc: el => { S.bsh.src = el.value; draw(); },
 });
 document.addEventListener("input", e => {
-  if (e.target.id === "bshq") { S.bsh.q = e.target.value; draw(); }
+  if (e.target.id === "bshq") { S.bsh.q = e.target.value; draw(); const q = $("#bshq"); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && S.bsh && !$(".menu") && !$(".ask")) { S.bsh = null; draw(); } });

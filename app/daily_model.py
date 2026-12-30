@@ -8,6 +8,7 @@ The page (through api.py) only calls:
     banner_view(store, bid, have_keys)    the picker's right side: one banner's stages
     stage_spec(banner, stage)             a picked stage -> a Daily spec (daily_farm.custom_spec)
     insert_specs(custom, new)             new specs placed next to their banner's others
+    group_specs(specs)                    the Daily list in groups (one per multi-stage banner)
 Every view is plain dicts and lists (JSON-ready).
 """
 import json
@@ -27,8 +28,11 @@ def empty():
 
 
 def load(path=None):
-    d = app_config.read_dict(path or SCAN_FILE)
-    if not isinstance(d.get("banners"), list):
+    try:
+        d = json.loads((path or SCAN_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return empty()
+    if not isinstance(d, dict) or not isinstance(d.get("banners"), list):
         return empty()
     d["banners"] = [b for b in d["banners"] if isinstance(b, dict) and b.get("id")]
     return d
@@ -120,6 +124,19 @@ def insert_specs(custom, new):
         else:
             out.insert(last + 1, s)
     return out
+
+
+def group_specs(specs):
+    """The Daily list in drawing order: [{"group": banner id or None, "name", "specs": [...]}].
+    Neighbouring specs of the same banner make one group when there are 2 or more."""
+    out = []
+    for s in specs:
+        if out and out[-1]["id"] == s["id"]:
+            out[-1]["specs"].append(s)
+        else:
+            out.append({"id": s["id"], "name": s.get("banner") or s["name"], "specs": [s]})
+    return [{"group": g["id"] if len(g["specs"]) > 1 else None, "name": g["name"],
+             "specs": g["specs"]} for g in out]
 
 
 # ---------- the picker ----------
@@ -230,4 +247,4 @@ def stage_bits(stage):
 
 __all__ = ["SCAN_FILE", "LISTS", "empty", "load", "save", "make_banner", "banner_name", "short_title",
            "shown_names", "put_banner", "find", "scanned_text", "stage_key", "stage_spec", "insert_specs",
-           "banner_state", "picker_view", "banner_view", "stage_bits"]
+           "group_specs", "banner_state", "picker_view", "banner_view", "stage_bits"]

@@ -25,10 +25,7 @@ import genesis_farm
 import live_data
 import map_scan
 import stats
-import unattended
 from event_scan import EventScanner, clean, parse_quest_text, QUEST_LIST, EVENT_SCREEN
-import shard_day
-from shard_day import game_day
 
 DONE_FILE = app_config.APP_DIR / "box_done.json"
 # {event id: its name in the Event Archives}: the scanned list that ships with TACMonkey
@@ -67,9 +64,17 @@ def remember_archive_name(event, name):
 
 
 # ---------- daily counter ----------
-def until_reset():
-    """Whole seconds until the next 00:00 GMT."""
-    return int(unattended.until_reset())
+def game_day(now=None):
+    """The game's day: it changes at 00:00 GMT, whatever the PC's time zone."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    return now.strftime("%Y-%m-%d")
+
+
+def until_reset(now=None):
+    """Seconds until the next 00:00 GMT."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    nxt = (now + datetime.timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return int((nxt - now).total_seconds())
 
 
 def quest_key(event, q):
@@ -82,49 +87,27 @@ class DayCounter:
     def __init__(self, path=DONE_FILE):
         self.path = path
         self.day, self.done = game_day(), {}
-        self.before = {}     # 3.1.3: the same of the day before, for the Shards window
-        d = app_config.read_dict(path)
-        counts = lambda v: {k: c for k, c in v.items() if isinstance(c, dict)} \
-            if isinstance(v, dict) else {}  # noqa: E731
-        if d.get("day") == self.day:
-            self.done = counts(d.get("done"))
-            last = d.get("last")
-            if isinstance(last, dict) and last.get("day") == shard_day.day_before(self.day):
-                self.before = counts(last.get("done"))
-        elif d.get("day") == shard_day.day_before(self.day):
-            self.before = counts(d.get("done"))
-
-    @staticmethod
-    def today():
-        """The game's day, to give to note() when what it counts may end after the reset."""
-        return game_day()
+        try:
+            d = json.loads(path.read_text(encoding="utf-8"))
+            if d.get("day") == self.day and isinstance(d.get("done"), dict):
+                self.done = {k: v for k, v in d["done"].items() if isinstance(v, dict)}
+        except (OSError, ValueError, AttributeError):
+            pass
 
     def roll(self):
-        now = game_day()
-        if now != self.day:
-            self.before = self.done if self.day == shard_day.day_before(now) else {}
-            self.day, self.done = now, {}
+        if game_day() != self.day:
+            self.day, self.done = game_day(), {}
 
     def save(self):
         try:
-            self.path.write_text(json.dumps(
-                {"day": self.day, "done": self.done,
-                 "last": {"day": shard_day.day_before(self.day), "done": self.before}},
-                indent=1, ensure_ascii=False), encoding="utf-8")
+            self.path.write_text(json.dumps({"day": self.day, "done": self.done}, indent=1,
+                                            ensure_ascii=False), encoding="utf-8")
         except OSError:
             pass
 
-    def note(self, key, used, most, day=None):
-        """day: the game day the attempts were used on. One that has ended since doesn't use up
-        the new day's (3.1.3: a stage begun before 00:00 GMT and done after it)."""
+    def note(self, key, used, most):
         self.roll()
-        if day in (None, self.day):
-            done = self.done
-        elif day == shard_day.day_before(self.day):
-            done = self.before
-        else:
-            return
-        done[key] = {"used": int(used), "max": int(most)}
+        self.done[key] = {"used": int(used), "max": int(most)}
         self.save()
 
     def left(self, key, most):
@@ -147,6 +130,12 @@ def quest_owners(data):
         for q in ev.get("quests", []):
             out[(eid, q.get("tab"), q["title"])] = set(live_data.quest_units(q))
     return out
+
+
+def shared_only(by_unit, unit, owners):
+    """A unit whose every quest also drops another unit's shard."""
+    return all(len(owners.get((q["event"], q.get("tab"), q["title"]), ())) > 1
+               for q in by_unit.get(unit, []))
 
 
 def solo_events(data, solo):
@@ -310,14 +299,17 @@ class ArchiveOpens:
 
     def __init__(self, path=None, now=time.time):
         self.path, self.now = path or OPENS_FILE, now
-        d = app_config.read_dict(self.path)
+        try:
+            d = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            d = {}
         part = lambda k: {e: v for e, v in d[k].items() if isinstance(v, dict)} \
-            if isinstance(d.get(k), dict) else {}   # noqa: E731
+            if isinstance(d, dict) and isinstance(d.get(k), dict) else {}   # noqa: E731
         num = lambda v: type(v) in (int, float)   # noqa: E731
         self.open = {e: v for e, v in part("open").items()
                      if num(v.get("seen")) and (v.get("until") is None or num(v["until"]))}
         self.closed = {e: v for e, v in part("closed").items() if v.get("why") in self.TEXTS}
-        free = d.get("free")
+        free = d.get("free") if isinstance(d, dict) else None
         self.free = free if isinstance(free, dict) and type(free.get("n")) is int else {}
 
     def save(self):
@@ -409,6 +401,13 @@ def archive_states(data, entries):
         if hit:
             out[eid] = not hit[0]
     return out
+
+
+def left_today(data, counter, eid, quests=None):
+    """(quests left today, quests in all) for an event (or just the given quests)."""
+    qs = quests if quests is not None else data["events"][eid]["quests"]
+    left = sum(1 for q in qs if not counter.finished(quest_key(eid, q), q.get("max") or 1))
+    return left, len(qs)
 
 
 class BoxFarm(genesis_farm.GenesisFarm):
@@ -520,7 +519,7 @@ class BoxFarm(genesis_farm.GenesisFarm):
             self.counter.note(key, used, most)
             self.log(f"  {name}: {used}/{most} done today - skipped")
             return
-        self.skips, day = most - used, self.counter.today()
+        self.skips = most - used
         self.press(row, name)
         # the team screen, maybe after a confirm popup with OK
         for _ in range(int(12 * self.lag)):
@@ -540,7 +539,7 @@ class BoxFarm(genesis_farm.GenesisFarm):
             self.play_stage(key, name, most, self.nav.on_quest_list, want=want)
             return
         got, skipped = self.skip_stage(name)
-        self.note_skipped(key, used, most, skipped, day)
+        self.counter.note(key, most, most)
         self.done_quest(name, got, skipped)
         self.tap(genesis_farm.TEAM_BACK)
         if not self.wait_for(lambda: self.nav.on_quest_list() or self.on_team(), 15):
@@ -577,7 +576,7 @@ class BoxFarm(genesis_farm.GenesisFarm):
         # the node where it was last seen (this run, else the scan's spot): the popup names the
         # stage, so a wrong spot is noticed; then the map is searched (it may have moved)
         spot = self.spots.get(node["iname"]) or (tuple(q["spot"]) if q.get("spot") else None)
-        if not spot or not ms.open_stage(node, spot, wait=2.5):
+        if not spot or not ms.open_stage(node, spot, wait=0.5):
             ms.close_popups()
             self.spots = ms.node_spots(step=0.045)
             spot = self.spots.get(node["iname"])
@@ -591,8 +590,7 @@ class BoxFarm(genesis_farm.GenesisFarm):
             self.log(f"  {name}: {att[0]}/{att[1]} done today - skipped")
             ms.close_popups()
             return
-        used, day = att[0] if att else 0, self.counter.today()
-        self.skips = most - used
+        self.skips = most - (att[0] if att else 0)
         self.tap(map_scan.POPUP_OK)
         if not self.wait_for(self.on_team, 12):
             ms.close_popups()
@@ -606,7 +604,7 @@ class BoxFarm(genesis_farm.GenesisFarm):
                             ms.close_popups, want=want)
             return
         got, skipped = self.skip_stage(name)
-        self.note_skipped(key, used, most, skipped, day)
+        self.counter.note(key, most, most)
         self.done_quest(name, got, skipped)
         self.back_to_map(name, ms.on_map, ms.close_popups)
 
@@ -638,8 +636,7 @@ class BoxFarm(genesis_farm.GenesisFarm):
                      f"also drop{'s' * (len(out) == 1)} units you haven't ticked: {names(out)}")
         self.check_retreat()
         off = {}   # events that can't be opened this run (ended / locked): their quests skipped
-
-        def farm():
+        try:
             for eid, q in todo:
                 if eid in off:
                     continue
@@ -678,4 +675,25 @@ class BoxFarm(genesis_farm.GenesisFarm):
                         self.here = None
                         if not self.grace(st, e):
                             raise
-        return self.run_to_end("Box farm", farm)
+            self.log(f"Box farm finished. {self.shard_summary()}")
+            self.skip_report()
+            return "Finished."
+        except genesis_farm.Stop:
+            self.log(f"Box farm stopped. {self.shard_summary()}")
+            self.skip_report()
+            return "Stopped."
+        except genesis_farm.LeafLimit as e:
+            self.log(f"{e}. {self.shard_summary()}")
+            self.skip_report()
+            return str(e)
+        except box_play.BattleLost as e:
+            self.stat_stage(e.stage, "lost")
+            self.misses.append((e.stage, "lost on auto"))
+            self.say(f"  {e}", "bad")
+            self.log(f"Box farm stopped. {self.shard_summary()}")
+            self.skip_report()
+            return "Lost a battle on auto - stopped."
+        except Exception:
+            self.log(f"Box farm ended early. {self.shard_summary()}")
+            self.skip_report()
+            raise

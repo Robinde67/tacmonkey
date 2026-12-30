@@ -296,7 +296,7 @@ class DailyFarm(VcrFarm):
         if not self.wait_for(self.on_chapter_list, 10):
             raise RuntimeError(f"the {kind} list didn't open")
         self.open_list = kind
-        self.sleep(0.5)
+        self.sleep(0.15)
 
     def known_lists(self):
         """{banner id: the list it sits in} - the built-in stages, this run's, the saved scan's.
@@ -537,7 +537,8 @@ class DailyFarm(VcrFarm):
             end = (self.navigator.screens.get(here) or {}).get("back") if here else None
             if end and not end.startswith("@"):
                 btn = self.navigator.find_step(end, run.screen.els)
-            btn = btn or F.first_end(run.screen.usable(), F.BACK_ENDS)
+            btn = btn or next((e for end in ("/back", "/Back", "Btn_Close", "/close", "/btn_close")
+                               for e in run.screen.usable() if e["path"].endswith(end)), None)
             if not btn:
                 run.fail("the banner opened a screen with no Back")
             run.press(btn, OTHER, "Back")
@@ -701,10 +702,33 @@ class DailyFarm(VcrFarm):
         party = spec.get("party") or KEEP
         if party == KEEP and self.first_party and self.party_set not in (None, self.first_party):
             party = self.first_party
+        self._retreat_spec = spec
+        self._retreat_want = spec.get("retreat_items") or []
+        if not self._retreat_want or getattr(self, "_retreat_key", None) != spec["key"]:
+            self._retreat_watch = None
+            self._retreat_key = spec["key"] if self._retreat_want else None
+        if self._retreat_want and self._retreat_watch is None:
+            self._retreat_key = spec["key"]
+            self._retreat_watch = None
+            import farm_retreat
+            import gamewin
+            if farm_retreat.mod_ready(gamewin.mod_status()):
+                self._retreat_watch = farm_retreat.FarmRetreat(self.send, self.elements, self.log, self.stop)
+                self.log(f"  {name}: retreating until {' or '.join(self._retreat_want)} drops")
+            else:
+                self.log(f"  {name}: retreat-until-drop needs TAC Auto Tap 1.3.6+", "warn")
         try:
             self.play(name, left, party)
         finally:
             self.live_count = self.run_key = None
+        if self._retreat_watch:
+            retreats = self._retreat_watch.retreats
+            self.runlog.add_found(spec["key"], self._retreat_watch.found_items)
+            daily = self.runlog.daily_found()
+            parts = ", ".join(f"{k} x{v} ({daily.get(k, v)} today)"
+                              for k, v in self._retreat_watch.found_items.items())
+            self.log(f"  {name}: " + (parts if parts else "0 found")
+                     + (f" · {retreats} retreat{'s' * (retreats != 1)}" if retreats else ""))
         if limit:
             ran = left if not self.runlog.closed(spec["key"]) else \
                 (self.runlog.seen(spec["key"]) or {}).get("used", used) - used
@@ -761,7 +785,7 @@ class DailyFarm(VcrFarm):
         # 2.7.3: a battle counts as fought once it has gone on for FOUGHT s after our Go. Try
         # Again! goes to the team screen with the won battle still loaded behind it, which read
         # as "battle, then the team screen": 2.7.2 took every second run for a lost one
-        done, fought, went = 0, False, False
+        done, fought, went, counted = 0, False, False, False
         last, since, nudged, read_at = None, time.time(), False, None
         while True:
             state, els = self.state()
@@ -796,7 +820,7 @@ class DailyFarm(VcrFarm):
                 self.status(self.run_text(name, done, runs))
                 self.before_go()
                 self.press_end(self.state()[1], GO_END, "Go")
-                went = True
+                went, counted = True, False
                 self.wait_for(lambda: self.state()[0] != "team", 10)
             elif state == "apwindow":
                 self.refill()
@@ -813,8 +837,8 @@ class DailyFarm(VcrFarm):
                 self.confirm_open_slots(els)
             elif state == "result":
                 fought = went = False
-                if read_at != since:
-                    read_at = since
+                if not counted:
+                    counted = True
                     done += 1
                     self.done_runs += 1
                     self.log(f"  {name}: run {done} of {runs} done")
@@ -848,13 +872,47 @@ class DailyFarm(VcrFarm):
     # 3.0: box_retreat.RetreatMixin (the box farm) reads a battle's drops and may leave it
     def before_go(self):
         """Right before Go."""
+        if self._retreat_watch and self._retreat_want:
+            import farm_retreat
+            old = farm_retreat.parse_battle_items(self.send("drops"))
+            self._retreat_watch.old_battle = old[0] if old else None
 
     def left_battle(self, name, done, runs):
         """A battle after our Go is on: True if it was left and the team screen is back."""
-        return False
+        if not self._retreat_watch or not self._retreat_want:
+            return False
+        if not self._retreat_watch.check(self._retreat_want):
+            return False
+        for _ in range(int(60 * self.lag)):
+            els = self.elements(usable=True)
+            if any("PartyEditor2" in e["path"] and e["path"].endswith("/go") for e in els):
+                return True
+            if any("HealAPItemList" in e["path"] for e in els):
+                self.refill()
+                continue
+            ok = next((e for e in els if "QuestConfirm" in e["path"] and e["path"].endswith("/ok")), None)
+            if ok:
+                self.sleep(0.6)
+                self.press(ok, "the stage's OK")
+                self.wait_for(lambda: any("PartyEditor2" in e["path"] and e["path"].endswith("/go")
+                                          for e in self.elements(usable=True)), 4)
+            elif self.on_stage_list():
+                self.sleep(0.5)
+                s = self._retreat_spec
+                row = self.find_row(s["title"], s.get("nth") or 1, s.get("sub"))
+                if row:
+                    self.press(row, name)
+                    self.wait_for(lambda: any("PartyEditor2" in e["path"] and e["path"].endswith("/go")
+                                              for e in self.elements(usable=True)), 6)
+                else:
+                    raise Moved(f"{name}: stage list came back after retreat - opening stage again")
+            elif not self.dismiss_popup():
+                self.sleep(0.5)
+        raise Moved(f"{name}: team screen didn't come back after retreat - opening stage again")
 
     def run_text(self, name, done, runs):
-        return f"{name}: run {done + 1} of {runs}"
+        n = len(self._retreat_watch.seen) if self._retreat_watch else 0
+        return f"{name}: run {done + 1} of {runs}" + (f" · retreat {n}" if n else "")
 
     def on_result(self, els):
         """A new results screen came up (a run done): the box farm reads its drops here."""
@@ -879,6 +937,7 @@ class DailyFarm(VcrFarm):
                                LEAVE_TEXTS and not e["path"].endswith(RETRY_END)), None)
             if btn:
                 self.press(btn, "leave the result")
+                self.sleep(2.5)
             else:
                 self.tap(EMPTY)
             if self.wait_for(lambda: self.state()[0] not in ("result", "missions", "expskip",
@@ -960,6 +1019,9 @@ class DailyFarm(VcrFarm):
         else:
             self.log(f"Daily run stopped after {self.done_runs} run"
                      f"{'s' * (self.done_runs != 1)}.")
+        daily = self.runlog.daily_found()
+        if daily:
+            self.log("Daily items found today: " + ", ".join(f"{k} x{v}" for k, v in daily.items()))
         return reason
 
     def through_reset(self, r, again=None):

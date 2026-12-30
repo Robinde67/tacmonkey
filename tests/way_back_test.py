@@ -180,7 +180,8 @@ def _thrown(way, near=0):
     farm.notify.notify = lambda *a: None
     unattended.wait_reset = lambda stop, **k: said.append("waited")
     try:
-        why = _with_reset(near, lambda: farm.thrown_out(way, said.append, lambda s: None, stop))
+        why = _with_reset(near, lambda: farm.thrown_out(way, said.append, lambda s: None, stop,
+                                                        threading.Event()))
     finally:
         gamewin.go_home, farm.notify.notify, unattended.wait_reset = real
     return why, said, homes

@@ -8,7 +8,7 @@ import daily_farm
 import daily_log
 import daily_model
 import genesis_farm
-from box_setup import Box, chapter_title, fmt_wait
+from box_setup import KIND_NAMES, Box, chapter_title, fmt_wait
 from party import KEEP
 
 SETTINGS = app_config.APP_DIR / "ui_settings.json"
@@ -21,7 +21,12 @@ class Settings(dict):
     def __init__(self, path=None):
         super().__init__()
         self.path = path or SETTINGS
-        self.update(app_config.read_dict(self.path))
+        try:
+            d = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(d, dict):
+                self.update(d)
+        except (OSError, ValueError):
+            pass
 
     def save(self):
         try:
@@ -67,6 +72,19 @@ class Daily:
 
     def party(self, key):
         return (self._d().get("party") or {}).get(key, KEEP)
+    
+    def retreat_items(self, key):
+        raw = (self._d().get("retreat_items") or {}).get(key)
+        return [str(x).strip() for x in raw if isinstance(x, str) and x.strip()] if isinstance(raw, list) else []
+
+    def set_retreat_items(self, key, items):
+        r = self._d().setdefault("retreat_items", {})
+        clean = list(dict.fromkeys(str(x).strip()[:80] for x in (items or []) if str(x).strip()))
+        if clean:
+            r[key] = clean
+        else:
+            r.pop(key, None)
+        self.s.save()
 
     RUNS_MAX = 99
 
@@ -106,9 +124,11 @@ class Daily:
         gone = [s for s in self.custom() if s["key"] in keys]
         self._save_custom([s for s in self.custom() if s["key"] not in keys])
         party, runs = self._d().get("party") or {}, self._d().get("runs") or {}
+        retreat = self._d().get("retreat_items") or {}
         for s in gone:
             party.pop(s["key"], None)
             runs.pop(s["key"], None)
+            retreat.pop(s["key"], None)
         self.s.save()
         return gone
 
@@ -118,7 +138,8 @@ class Daily:
 
     def rows(self):
         on = self.ticked()
-        return [{**spec, "party": self.party(spec["key"]), "runs": self.runs(spec["key"])}
+        return [{**spec, "party": self.party(spec["key"]), "runs": self.runs(spec["key"]),
+                 "retreat_items": self.retreat_items(spec["key"])}
                 for spec in self.specs() if spec["key"] in on]
 
     def set_tick(self, key, on):
@@ -180,7 +201,7 @@ class Daily:
                          "runs": runs, "limit": limit, "custom": bool(spec.get("custom")),
                          "used": used, "on": k in on, "full": full, "group": group,
                          "total": total, "out": total is not None and total >= limit,
-                         "party": self.party(k)})
+                         "party": self.party(k), "retreat_items": self.retreat_items(k)})
         d = self._d()
         return {"rows": rows, "ticked": len(on), "ap": ap_day, "runs": runs_day, "left": left,
                 "read": bool(c), "home": d.get("home", True), "restore": d.get("restore", True),
@@ -188,4 +209,4 @@ class Daily:
                 "parties": [KEEP] + [p for p in self.s.get("parties") or [] if isinstance(p, str)]}
 
 
-__all__ = ["Settings", "Box", "Daily", "leaf_settings", "chapter_title", "fmt_wait"]
+__all__ = ["Settings", "Box", "Daily", "leaf_settings", "chapter_title", "fmt_wait", "KIND_NAMES"]

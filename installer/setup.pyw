@@ -29,7 +29,6 @@ import sys
 import tempfile
 import threading
 import tkinter as tk
-import traceback
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -72,14 +71,12 @@ def sha256(path):
 
 
 def is_running(exe):
-    """Read as bytes: "no such task" comes in Windows' own language and code page, and turning a
-    German one into text failed (the exe's name is plain letters everywhere)."""
     try:
         out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {exe}", "/NH"], capture_output=True,
-                             creationflags=NO_WINDOW, timeout=15).stdout
+                             text=True, creationflags=NO_WINDOW, timeout=15).stdout
     except (OSError, subprocess.SubprocessError):
         return False
-    return exe.lower().encode("ascii") in (out or b"").lower()
+    return exe.lower() in out.lower()
 
 
 def fixed_drives():
@@ -273,6 +270,16 @@ class Installer:
         if is_running(APP_EXE):
             raise RuntimeError("TACMonkey is running - close it first.")
         folder.mkdir(parents=True, exist_ok=True)
+        wv = folder / "webview" / "EBWebView"
+        if wv.is_dir():
+            wv_backup = wv.with_name("EBWebView.backup")
+            if wv_backup.exists():
+                shutil.rmtree(wv_backup, ignore_errors=True)
+            try:
+                wv.rename(wv_backup)
+                self.say("Backed up webview\\EBWebView to EBWebView.backup.")
+            except OSError as e:
+                self.say(f"Couldn't back up EBWebView ({e}) - continuing.")
         old = folder / "_internal"
         if old.is_dir():  # program files only; buttons, scripts and settings stay
             shutil.rmtree(old)
@@ -321,7 +328,6 @@ def shortcuts(target, desktop, remove=False):
 class Setup:
     def __init__(self, root, opts):
         self.root = root
-        root.report_callback_exception = self.crashed
         self.q = queue.Queue()
         self.busy = False
         self.update = opts.update          # started by the app's Update button
@@ -465,15 +471,6 @@ class Setup:
         can = not self.busy and (self.do_app.get() or (self.do_mod.get() and ok))
         self.install_btn.state(["!disabled"] if can else ["disabled"])
         self.remove_btn.state(["disabled"] if self.busy else ["!disabled"])
-
-    def crashed(self, kind, err, trace):
-        """A click that failed: said, not swallowed (the exe has no console to print it to)."""
-        at = traceback.extract_tb(trace)
-        where = f" ({at[-1].name}, line {at[-1].lineno})" if at else ""
-        text = f"{kind.__name__}: {err}{where}"
-        self.say(f"Failed: {text}")
-        messagebox.showerror("TACMonkey Setup", f"Something went wrong in the setup:\n{text}\n\n"
-                             "Please send a picture of this message.", parent=self.root)
 
     def say(self, text):
         self.q.put(("log", text))

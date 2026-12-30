@@ -14,6 +14,7 @@ import stats
 from app_config import MOD_VERSION, WINDOW_TITLE, cv2, np
 
 
+VK_F8, VK_F9 = 0x77, 0x78
 # The keys that pause / stop a farm from any window: Settings in either window picks them
 # (ui_settings.json "key_pause" / "key_stop", by these names). F8 / F9 when not set.
 HOTKEYS = {**{f"F{n}": 0x6F + n for n in range(1, 13)}, "Pause": 0x13, "Scroll Lock": 0x91,
@@ -30,8 +31,11 @@ def hotkey_names():
         at = None
     if at != _hot["at"]:
         _hot["at"] = at
-        s = app_config.read_dict(path)
-        p, q = s.get("key_pause"), s.get("key_stop")
+        try:
+            s = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            s = {}
+        p, q = (s.get("key_pause"), s.get("key_stop")) if isinstance(s, dict) else (None, None)
         p = p if p in HOTKEYS else "F8"
         q = q if q in HOTKEYS and q != p else ("F9" if p != "F9" else "F10")
         _hot["keys"] = (p, q)
@@ -43,7 +47,10 @@ def hotkeys():
     p, q = hotkey_names()
     return HOTKEYS[p], HOTKEYS[q]
 user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
-user32.SetProcessDPIAware()
+try:
+    user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+except (AttributeError, OSError):
+    user32.SetProcessDPIAware()
 user32.WindowFromPoint.argtypes = [wintypes.POINT]
 user32.WindowFromPoint.restype = wintypes.HWND
 user32.GetAncestor.restype = wintypes.HWND
@@ -93,17 +100,13 @@ STALE_BACKOFF_MAX = 120  # s: each check that finds Windows' picture fine double
 STALE_DIFF = 2.0         # frame_change between the two above this = Windows' picture is stale
 
 
-def mod_version(status):
-    """The mod's version from its ping reply ('pong <version> ...') as a tuple; (0,) if unknown."""
-    try:
-        return tuple(int(x) for x in (status or "").split()[1].split("."))
-    except (IndexError, ValueError):
-        return (0,)
-
-
 def mod_can_shot(status):
-    """True if the running mod has the 'shot' command (1.3.0+)."""
-    return mod_version(status) >= (1, 3)
+    """True if the running mod (its 'pong <version> ...') has the 'shot' command (1.3.0+)."""
+    parts = (status or "").split()
+    try:
+        return len(parts) > 1 and tuple(int(x) for x in parts[1].split(".")[:2]) >= (1, 3)
+    except ValueError:
+        return False
 
 
 def game_frame(region):
@@ -417,6 +420,7 @@ KNOWN_POPUPS = (
     # covers the whole screen; seen in a second account's VM, 2026-11-28
     ("Level Up", "PlayerLvUp", "root/close", "Close"),
 )
+PEDDLER = KNOWN_POPUPS[0][1]
 
 # "サーバーとの通信に失敗しました。" (couldn't reach the server) with リトライ / タイトル画面: found by
 # its two buttons' texts, since its object's name hasn't been read yet (the first sighting logs
@@ -497,15 +501,6 @@ def team_confirm(els):
     return None
 
 
-def screen_list():
-    """The mod's list of what's on screen, or None (no answer, or one that can't be read)."""
-    try:
-        els = json.loads(mod_send("list", timeout=5.0) or "null")
-    except ValueError:
-        return None
-    return els if isinstance(els, list) else None
-
-
 def known_popup(els):
     """(name, answer, button) of a known popup showing in the mod's list els, or None."""
     retry = server_error(els)
@@ -557,8 +552,12 @@ def stuck_popup(log):
     popups folder first). Returns popup_watch.handle's answer: "dialog", "closed", "unknown"
     (nothing safe to press) or None."""
     import popup_watch
-    els = screen_list()
-    if els is None:
+    reply = mod_send("list", timeout=5.0)
+    try:
+        els = json.loads(reply) if reply else None
+    except ValueError:
+        els = None
+    if not isinstance(els, list):
         return None
     press = lambda e: mod_send(f"tap {e['x']:.4f} {e['y']:.4f}", timeout=5.0)
     return popup_watch.handle(els, press, log)

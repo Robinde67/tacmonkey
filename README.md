@@ -11,8 +11,8 @@ your mouse.
 2. Close the game and run the setup. It finds the game folder by itself (or pick it), and can
    download BepInEx for you from the official build server.
 3. Start the game once: the first start with BepInEx takes a minute or two.
-4. Open **TACMonkey** from the Start menu. To bring buttons from another copy, use
-   **Customize > ⋯ > Import buttons**.
+4. Open **TACMonkey** from the Start menu. On first start it offers to import buttons you
+   already have.
 
 Windows may warn that the setup is from an unknown publisher (it isn't code-signed): click
 **More info > Run anyway**. To remove it, run the setup again and use its **Uninstall...** button.

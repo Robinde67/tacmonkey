@@ -24,25 +24,35 @@ def _count(v):
 class RunLog:
     def __init__(self, path=None):
         self.path = path or FILE
-        self.day, self._mine, self._seen, self._closed = game_day(), {}, {}, []
-        d = app_config.read_dict(self.path)
+        self.day, self._mine, self._seen, self._closed, self._found, self._daily_found = game_day(), {}, {}, [], {}, {}
+        try:
+            d = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(d, dict):
+            return
         if d.get("day") == self.day and isinstance(d.get("mine"), dict):
             self._mine = {k: v for k, v in d["mine"].items() if _count(v)}
             self._closed = [k for k in d.get("closed") or [] if isinstance(k, str)] \
                 if isinstance(d.get("closed"), list) else []
+            if isinstance(d.get("daily_found"), dict):
+                self._daily_found = {k: v for k, v in d["daily_found"].items() if _count(v)}
         if isinstance(d.get("seen"), dict):
             self._seen = {k: v for k, v in d["seen"].items()
                           if isinstance(v, dict) and _count(v.get("used")) is not None}
+        if isinstance(d.get("found"), dict):
+            self._found = {k: v for k, v in d["found"].items() if isinstance(v, dict)}
 
     def _roll(self):
         if game_day() != self.day:
-            self.day, self._mine, self._closed = game_day(), {}, []
+            self.day, self._mine, self._closed, self._daily_found = game_day(), {}, [], {}
 
     def _save(self):
         tmp = self.path.with_name(self.path.name + ".tmp")
         try:
             tmp.write_text(json.dumps({"day": self.day, "mine": self._mine,
-                                       "closed": self._closed, "seen": self._seen},
+                                       "closed": self._closed, "seen": self._seen,
+                                       "found": self._found, "daily_found": self._daily_found},
                                       indent=1, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, self.path)
         except OSError:
@@ -83,3 +93,21 @@ class RunLog:
         if self._seen.get(key) != new:
             self._seen[key] = new
             self._save()
+
+    def found(self, key):
+        return self._found.get(key) or {}
+
+    def daily_found(self):
+        self._roll()
+        return dict(self._daily_found)
+
+    def add_found(self, key, items):
+        if not items:
+            return
+        self._roll()
+        by_item = self._found.setdefault(key, {})
+        for name, n in items.items():
+            if n and n > 0:
+                by_item[name] = by_item.get(name, 0) + int(n)
+                self._daily_found[name] = self._daily_found.get(name, 0) + int(n)
+        self._save()

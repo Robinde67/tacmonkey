@@ -17,11 +17,11 @@ import urllib.request
 from pathlib import Path
 
 import app_config
-from app_config import REPOS
 
 # The repository is moving to a new owner. Tried in this order: the new address answers once the
 # move is done, the old one until then (and GitHub redirects it afterwards). Release files are
 # only accepted from these.
+REPOS = ("atlasone514-beep/tacmonkey", "MohammedEmad638/tacmonkey")
 REPO = REPOS[0]
 PAGE = f"https://github.com/{REPOS[-1]}/releases/latest"  # set to the one that answered
 DOWNLOADS = tuple(f"https://github.com/{r}/releases/download/" for r in REPOS)

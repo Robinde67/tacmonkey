@@ -19,7 +19,6 @@ import app_config
 import pictures
 import stats
 import way_back
-from guard import clean
 
 POPUP_DIR = app_config.APP_DIR / "popups"
 WORDS = ("Window", "Win_", "Popup", "Dialog", "Message")
@@ -33,6 +32,10 @@ NEVER_TEXTS = ("Buy", "Summon", "Exchange", "Purchase", "Confirm", "OK", "決定
 seen = set()   # popups already met this session
 # windows the game asks and says many different things in: saved again when the words are new
 MANY = "Win_Btn_"
+
+
+def clean(t):
+    return re.sub(r"\s+", " ", str(t or "").replace("\xa0", " ")).strip()
 
 
 def root_of(path):
@@ -91,7 +94,13 @@ def find(els, known=None):
 def known_dialog(els):
     """(name, safe button) of a known dialog of the menu map on top, or None."""
     import navigator
-    return navigator.dialog_on(els, navigator.load_map()[1])
+    _, dialogs = navigator.load_map()
+    for name, d in dialogs.items():
+        if any(d["marker"] in e["path"] for e in els if e.get("top")):
+            btn = next((e for e in els if e.get("top") and e.get("on")
+                        and e["path"].endswith(d["safe"])), None)
+            return name, btn
+    return None
 
 
 def file_name(info):

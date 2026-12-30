@@ -24,16 +24,6 @@ class Stop(Exception):
     """Stop (or F9) was pressed."""
 
 
-def ok_json(reply):
-    """What an "ok <json>" reply holds, or None (an error, no answer, or unreadable)."""
-    if not reply or not reply.startswith("ok "):
-        return None
-    try:
-        return json.loads(reply[3:])
-    except ValueError:
-        return None
-
-
 class ModClient:
     def __init__(self, log=print, stop=None):
         self.log = log
@@ -108,7 +98,8 @@ class ModClient:
 
     @staticmethod
     def texts(reply):
-        return [t.replace("\xa0", " ").strip() for t in re.findall(r"text:([^,\]]*)", reply)]
+        pattern = r"text:([^,\]]*)" if "QuestResultTreasureNode" in reply else r"text:(.*?)(?=, text:|\])"
+        return [t.replace("\xa0", " ").strip() for t in re.findall(pattern, reply)]
 
     def sleep(self, s):
         if self.stop.wait(s):

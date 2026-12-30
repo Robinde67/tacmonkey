@@ -4,6 +4,7 @@ start() opens it (TACMonkey.exe is tacmonkey_web.pyw). There is no other window 
 can keep it from opening is said in a message box: no Microsoft Edge WebView2 Runtime on this PC
 (with the way to Microsoft's download page), or an error (details in errors.log).
 """
+import sys
 import winreg
 
 import app_config

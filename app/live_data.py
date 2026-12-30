@@ -27,9 +27,9 @@ import urllib.error
 import urllib.request
 
 import app_config
-from app_config import REPOS
 
 FORMAT = 1
+REPOS = ("atlasone514-beep/tacmonkey", "MohammedEmad638/tacmonkey")   # as updater.REPOS
 BRANCH = "main"
 BOX_PATH = "data/live/box_events.json"
 CACHE = app_config.APP_DIR / "box_events.json"        # last copy downloaded (or published)
@@ -303,7 +303,11 @@ def save_cache(data):
 
 # ---------- developer side ----------
 def dev_settings():
-    return app_config.read_dict(DEV_FILE)
+    try:
+        d = json.loads(DEV_FILE.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def save_dev_settings(d):

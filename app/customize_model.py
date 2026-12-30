@@ -6,18 +6,17 @@ script.json and taps.json, and the every-script list) are kept as they were, and
 last ones back. Captures and deleting a picture from the library aren't undone (they move image
 files; Delete asks first).
 """
-import json
-
 import flow_data
 import script_store
 from app_config import EVERY_FILE, SPOTS_FILE
-from script_store import ACTIONS
+from script_store import ACTIONS, STEP_OPTIONS
 
 WHEN = ("tap", "top", "other", "spot")   # what a step does when seen (one choice per step)
 WHEN_TEXT = {"tap": "Tap it", "top": "Tap the highest one",
              "other": "Tap another button…", "spot": "Tap a fixed spot…"}
 EXTRA_OPTIONS = {"spot": "Tap an empty spot first", "quest": "It's the new-quest button"}
 UNDO_DEPTH = 30
+SIDE_MIN = 0.05   # share of a step's next presses a side path needs to be listed
 
 
 def pretty(name):
@@ -95,6 +94,60 @@ class CustomizeModel:
         if button_id in script_store.every_script_ids():
             out.append("every script")
         return out
+
+    def addable(self, search=""):
+        """Library pictures this script doesn't use, for the Add button picker: entries with
+        "used_in" (the scripts that use each)."""
+        word = search.strip().lower()
+        used = {s: set(script_store.used_ids(s)) for s in script_store.list_scripts()}
+        out = []
+        for b in flow_data.describe_library(self.script):
+            if b["used"] or b["action"] or b["marker"]:
+                continue
+            if word and word not in b["name"].lower() and word not in b["home"].lower():
+                continue
+            out.append({**b, "used_in": [s for s, ids in used.items() if b["id"] in ids]})
+        return sorted(out, key=lambda b: (not b["used_in"], b["name"].lower(), b["home"]))
+
+    def usual_order(self):
+        """The view-only Usual order: {"runs": n presses of the first step, "chain": [{"key",
+        "title", "look", "share"}] (share: of the previous step's next presses), "loop": share
+        back to the first step, "side": [{"title", "after", "share", "look"}], "never":
+        [titles]} - empty chain until the script has run."""
+        v = self.view()
+        m = v["flow"]
+        by_key = {s["key"]: s for s in v["steps"]}
+        pairs = m["pairs"]
+        out = lambda a: sum(n for (p, _), n in pairs.items() if p == a)
+        share = lambda a, b: pairs.get((a, b), 0) / out(a) if out(a) else 0.0
+        order = [k for k in m["order"] if m["pressed"].get(k)]
+        chain, placed = [], set()
+        for i, key in enumerate(order):
+            if key not in by_key:
+                continue
+            if chain and share(chain[-1]["key"], key) < 0.5:
+                break
+            chain.append({"key": key, "title": by_key[key]["title"],
+                          "look": by_key[key]["looks"][0],
+                          "share": share(chain[-1]["key"], key) if chain else None})
+            placed.add(key)
+        loop = share(chain[-1]["key"], chain[0]["key"]) if len(chain) > 1 else 0.0
+        on_chain = {(chain[i]["key"], chain[i + 1]["key"]) for i in range(len(chain) - 1)}
+        if len(chain) > 1:
+            on_chain.add((chain[-1]["key"], chain[0]["key"]))
+        side = []
+        for (a, b), n in sorted(pairs.items(), key=lambda kv: -kv[1]):
+            if (a, b) in on_chain or a not in by_key or b not in by_key:
+                continue
+            s = share(a, b)
+            if s >= SIDE_MIN and b not in placed:
+                side.append({"title": by_key[b]["title"], "after": by_key[a]["title"],
+                             "share": s, "look": by_key[b]["looks"][0]})
+                placed.add(b)
+        never = [s["title"] for s in v["steps"] if s["never"]]
+        first = chain[0]["key"] if chain else None
+        return {"runs": m["pressed"].get(first, 0) if first else 0, "chain": chain,
+                "loop": loop, "side": side[:6], "never": never}
 
     # ---------- undo ----------
     def _keep(self, what):
@@ -175,6 +228,7 @@ class CustomizeModel:
     def _drop_spot(self, key):
         """A fixed spot kept in the script's own taps.json (older scripts) goes with the new
         choice. (One in buttons/taps.json is shared by every script and left alone.)"""
+        import json
         f = script_store.script_dir(self.script) / SPOTS_FILE
         try:
             spots = json.loads(f.read_text())
@@ -211,6 +265,10 @@ class CustomizeModel:
         script_store.set_used(self.script, button_id, True)
         return self._changed(f"Added {pretty(name)}" + (f" to {self.step_title(step)}"
                                                          if step else ""))
+
+    def picked(self, home, name, step=None):
+        """A picture just captured / loaded into `home` as `name`: pick it in (see add)."""
+        return self.add(f"{home}/{name}", step)
 
     def move_look(self, name, to_step):
         """Move a look into another step (as a variant), or None: a step of its own."""

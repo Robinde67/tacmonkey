@@ -142,22 +142,6 @@ def t_cant():
             assert g.sent == []   # nothing pressed on another screen
 
 
-def t_pick_every_team():
-    """The picker (party.py) gets every team, wherever it is in the list: the last two used to be
-    out of reach, as it never looked again after its scroll to the end."""
-    for n in (3, 8, 9, 20, 30):
-        names = NAMES[:n] + [f"Team {i}" for i in range(21, n + 1)]
-        for want in range(n):
-            g = Game(names, 1 if want == 0 else 0)
-            s = scanner(g)
-            s.parties = list(names)
-            try:
-                s.set_party(names[want])
-            except RuntimeError as e:
-                raise AssertionError(f"{n} teams, {names[want]}: {e}") from e
-            assert g.picks == [want] and not g.open and s.party_set == names[want], (n, want, g.picks)
-
-
 def run(a, game):
     """Api.run("team_scan") on this game (None: no game at all) -> its last line."""
     keep = team_scan.TeamScan.elements, team_scan.TeamScan.send

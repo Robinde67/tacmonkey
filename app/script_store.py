@@ -135,7 +135,7 @@ def script_steps(script=None):
     """The steps this script's picked images make up (markers and built-ins left out), in plain
     sort order - the starting point that priority_order reorders."""
     steps = step_map(script)
-    names = used_names(script)
+    names = [i.split("/", 1)[1] for i in used_ids(script) if i not in ACTIONS]
     return step_sort({group_key(n, steps) for n in names if not n.startswith("x_")})
 
 
@@ -152,13 +152,20 @@ def grab(name, script=None):
     frame = capture(hwnd, region)
     if frame is None:
         sys.exit("Captured a black frame - make sure the game is open and not minimized.")
+    fh, fw = frame.shape[:2]
+    scale = 0.8
+    view = cv2.resize(frame, (int(fw * scale), int(fh * scale)), interpolation=cv2.INTER_AREA)
     x, y, w, h = cv2.selectROI("Drag a box around the button, ENTER to save, C to cancel",
-                               frame, showCrosshair=False)
+                               view, showCrosshair=False)
     cv2.destroyAllWindows()
     if w == 0 or h == 0:
         sys.exit("Cancelled.")
-    out = save_image(script, name, frame[y:y + h, x:x + w], frame.shape[1])
-    print(f"Saved {out} (grabbed at window width {frame.shape[1]})")
+    x0, y0 = int(round(x / scale)), int(round(y / scale))
+    x1, y1 = min(fw, int(round((x + w) / scale))), min(fh, int(round((y + h) / scale)))
+    if x1 <= x0 or y1 <= y0:
+        sys.exit("Cancelled.")
+    out = save_image(script, name, frame[y0:y1, x0:x1], fw)
+    print(f"Saved {out} (grabbed at window width {fw})")
     return out
 
 
@@ -290,11 +297,6 @@ def used_ids(script=None):
     return [i for i in ids if i.split("/", 1)[1] not in off]
 
 
-def used_names(script=None):
-    """The names of the pictures this script uses (built-in actions left out)."""
-    return [i.split("/", 1)[1] for i in used_ids(script) if i not in ACTIONS]
-
-
 def freeze_use(script=None):
     """Write the script's current picks to its script.json, so later additions don't change them."""
     settings = script_settings(script)
@@ -331,7 +333,7 @@ def counter_step(script=None):
     if isinstance(old, list):
         keys = [group_key(n, steps) for n in old if isinstance(n, str)]
         return keys[0] if keys else None
-    names = used_names(script)
+    names = [i.split("/", 1)[1] for i in used_ids(script) if i not in ACTIONS]
     return next((COUNT_BUTTON for n in names if group_key(n, steps) == COUNT_BUTTON), None)
 
 
@@ -352,7 +354,7 @@ def counter_names(script=None, templates=None):
     if templates is not None:
         names = [name for name, _, _ in templates]
     else:  # from the picks, not load_templates(): that stops on a script with nothing picked
-        names = used_names(script)
+        names = [i.split("/", 1)[1] for i in used_ids(script) if i not in ACTIONS]
     steps = step_map(script)
     return {name for name in names if group_key(name, steps) == key}
 
@@ -396,11 +398,18 @@ def every_script_groups(templates):
 # picks them in Customize like any button. They're checked before the images on every scan.
 ACTION_HOME = "Built-in"
 AP_REFILL = f"{ACTION_HOME}/ap_refill"
-ACTIONS = {AP_REFILL: ("AP refill - Alchemy Drops",
-                       "When the Replenish AP window is open: picks Alchemy Drops, sets the "
-                       "amount from the main window's AP refill row (7 unless changed; fewer if "
-                       "the game caps it), OK, OK. Stops the farm when a leaf limit is reached. "
-                       "Needs the mod.")}
+RETREAT_GOAL = f"{ACTION_HOME}/retreat_goal"
+ACTIONS = {
+    AP_REFILL: ("AP refill - Alchemy Drops",
+                "When the Replenish AP window is open: picks Alchemy Drops, sets the "
+                "amount from the main window's AP refill row (7 unless changed; fewer if "
+                "the game caps it), OK, OK. Stops the farm when a leaf limit is reached. "
+                "Needs the mod."),
+    RETREAT_GOAL: ("Retreat until item goal drops",
+                   "In battles: reads what the battle will drop (mod 1.3.6) and retreats "
+                   "at once when none of the script's named Item goals is in it, so the "
+                   "script starts the quest again. Needs the mod."),
+}
 ACTION_CHECK = 1.0  # seconds between checks for an action's screen
 REFILL_TRIES = 3    # AP refills in a row that may fail before the run ends
 
@@ -418,25 +427,9 @@ def used_actions(script=None):
     return [i for i in used_ids(script) if i in ACTIONS]
 
 
-_pictures = {}   # path -> ((saved at, size), image): a picture is decoded again only once it changed
-
-
-def _picture(f):
-    """A button picture (shared by everyone who asks: never drawn on)."""
-    st = f.stat()
-    stamp = st.st_mtime_ns, st.st_size
-    kept = _pictures.get(f)
-    if kept is None or kept[0] != stamp:
-        img = cv2.imread(str(f))
-        if img is None:   # half written, or not a picture: looked at again next time
-            return None
-        kept = _pictures[f] = stamp, img
-    return kept[1]
-
-
 def _load_folder(folder):
     refs = load_refs(folder)
-    return [(f.stem, _picture(f), refs.get(f.stem)) for f in sorted(folder.glob("*.png"))]
+    return [(f.stem, cv2.imread(str(f)), refs.get(f.stem)) for f in sorted(folder.glob("*.png"))]
 
 
 def group_templates(templates, order=None, steps=None):

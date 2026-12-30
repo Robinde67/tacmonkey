@@ -1,14 +1,14 @@
 """Item goal: stop a script once you own N of an item, read off the results screen.
 """
 
+import json
 import re
 import sys
 import time
 
 import stats
 from app_config import WINDOW_TITLE, cv2
-from gamewin import capture, find_window, mod_send, screen_list
-from mod_client import ModClient
+from gamewin import capture, find_window, mod_send
 from script_store import _write_settings, script_dir, script_settings
 
 
@@ -66,12 +66,6 @@ def _clean(script, g):
             "seen": num(g.get("seen")), "runs": num(g.get("runs")), "sum": num(g.get("sum"))}
 
 
-def first_goal_name(script=None):
-    """The first item goal's name (no pictures read), or None."""
-    name = next((g.get("name") for g in _raw_goals(script)), None)
-    return name if isinstance(name, str) and name else None
-
-
 def load_goals(script=None):
     """The script's item goals, in order: [{"id", "count": N (0 = off), "ref": capture width,
     "name": the item's name (picked from a results screen, or read from the game), "img": the
@@ -116,6 +110,12 @@ def goal_view(goals, now=None):
             row["more_text"] = " · ".join(more)
         out.append(row)
     return out
+
+
+def load_goal(script=None):
+    """The first item goal (see load_goals), or None."""
+    goals = load_goals(script)
+    return goals[0] if goals else None
 
 
 GOAL_TOP = 0.65   # share of the goal picture that is matched (from the top)
@@ -180,6 +180,12 @@ def remove_goal(script, gid):
     _save_goals(script, [g for g in _raw_goals(script) if g["id"] != gid])
 
 
+def clear_goals(script):
+    for g in _raw_goals(script):
+        _put_away(script, g["id"])
+    _save_goals(script, [])
+
+
 def transfer_goals(src, dst, gids, move=False):
     """Copy (or move) goals `gids` of script src to script dst, pictures and readings with them
     (1.9.2). An item dst already has by name gets the copied number; the rest go at the end.
@@ -239,6 +245,10 @@ def grab_goal(script=None):
     return set_goal_image(script, frame[y:y + h, x:x + w], frame.shape[1])
 
 
+def drop_texts(chunk):
+    return [t.replace("\xa0", " ").strip() for t in re.findall(r"text:([^,\]]*)", chunk)]
+
+
 DROP_LIST = "itemlist"   # a results screen's drop list: .../itemlist_new/... (quests) or
 
 
@@ -258,35 +268,44 @@ def parse_drops(reply):
             if m else ""
         if not (node and name):
             continue
-        got, owned = got_owned(ModClient.texts(chunk)) or (None, None)
-        out.append({"node": int(node.group(1)), "name": name, "got": got, "owned": owned})
+        t = drop_texts(chunk)
+        i = next((i for i, x in enumerate(t) if OWNED_RE.search(x)), None)
+        owned = int(OWNED_RE.search(t[i]).group(1)) if i is not None else None
+        got = re.fullmatch(r"[x×X]?\s*(\d+)", t[i - 1]) if i else None
+        out.append({"node": int(node.group(1)), "name": name,
+                    "got": int(got.group(1)) if got else None, "owned": owned})
     return out
 
+def mission_drops():
+    """The loot items shown on a Quest Details / mission screen, read through the mod:
+    [{"node", "name", "got": None, "owned"}]. None if no quest loot screen is open."""
+    items_reply = mod_send("itemsof droplist/window/viewport/content", timeout=6.0)
+    if not items_reply or not items_reply.startswith("ok"):
+        return None
+    drops = parse_drops(items_reply)
+    for d in drops:
+        d["got"] = None   # mission screen shows possible drops, not an earned count
+    return drops or None
 
 def results_drops():
     """The drops on the results screen showing now, read through the mod (every entry, even
     ones scrolled out of view): see parse_drops. None if no drop list is showing or the mod
     doesn't answer."""
     reply = mod_send(f"itemsof {DROP_LIST}", timeout=6.0)
-    if not reply or not reply.startswith("ok"):
-        return None
-    return parse_drops(reply)
-
-
-def got_owned(texts):
-    """(dropped, owned) from the texts a drop shows; None if none of them is "(Owned: n)". The
-    dropped count sits just before it and reads "12", "x12" or "×12" (None if it doesn't)."""
-    i = next((i for i, t in enumerate(texts) if OWNED_RE.search(t)), None)
-    if i is None:
-        return None
-    got = re.fullmatch(r"[x×X]?\s*(\d+)", texts[i - 1]) if i > 0 else None
-    return int(got.group(1)) if got else None, int(OWNED_RE.search(texts[i]).group(1))
+    if reply and reply.startswith("ok"):
+        return parse_drops(reply)
+    return mission_drops()
 
 
 def drop_numbers(text):
     """(dropped, owned) from a results-screen drop's text in the mod's "list", e.g.
     "* | 89 | (Owned: 10498)" -> (89, 10498); None if it shows no "(Owned"."""
-    return got_owned([t.strip() for t in str(text or "").replace("\xa0", " ").split("|")])
+    parts = [t.strip() for t in str(text or "").replace("\xa0", " ").split("|")]
+    i = next((i for i, t in enumerate(parts) if OWNED_RE.search(t)), None)
+    if i is None:
+        return None
+    got = re.fullmatch(r"[x×X]?\s*(\d+)", parts[i - 1]) if i > 0 else None
+    return int(got.group(1)) if got else None, int(OWNED_RE.search(parts[i]).group(1))
 
 
 def drop_box(drop):
@@ -298,7 +317,11 @@ def drop_box(drop):
     itemsof #6)."""
     if drop.get("owned") is None:
         return None
-    els = screen_list() or []
+    reply = mod_send("list", timeout=5.0)
+    try:
+        els = json.loads(reply) if reply else []
+    except ValueError:
+        return None
     if any("CloseMissionDetail" in str(e.get("path", "")) for e in els if isinstance(e, dict)):
         return None   # the Quest Missions page is over the drops (the list is filled already)
     for e in els:
@@ -341,7 +364,11 @@ def listed_drop(fx, fy):
     """(dropped, owned) of the results-screen drop at (fx, fy), from the mod's "list": a normal
     quest's results list each drop as e.g. "* | 89 | (Owned: 10498)" at .../itemlist_new/
     viewport/content/Node_0/dropitem, with its position (no item name). None if there's none."""
-    els = screen_list() or []
+    reply = mod_send("list", timeout=5.0)
+    try:
+        els = json.loads(reply) if reply else []
+    except ValueError:
+        return None
     best = None
     for e in els:
         if not (isinstance(e, dict) and str(e.get("path", "")).endswith("dropitem")
@@ -387,7 +414,7 @@ def read_drop(fx, fy, want=None):
     position, without the name)."""
     listed = listed_drop(fx, fy)
     if listed:
-        got, owned, _ = listed
+        got, owned, node = listed
         name = listed_name(got, owned)   # mod 1.3: the drop's name, from the list by its path
         if want and name and name != want:
             return None            # a look-alike icon: not the goal item
@@ -406,7 +433,14 @@ def read_drop(fx, fy, want=None):
         chunks = [reply] if OWNED_RE.search(reply) else []
     if not chunks:
         return name, None, None
-    return name, *(got_owned(ModClient.texts(chunks[0])) or (None, None))
+    t = drop_texts(chunks[0])
+    i = next((i for i, x in enumerate(t) if OWNED_RE.search(x)), None)
+    if i is None:
+        return name, None, None
+    owned = int(OWNED_RE.search(t[i]).group(1))
+    # the dropped count sits just before "(Owned" and reads "12", "x12" or "×12"
+    got = re.fullmatch(r"[x×X]?\s*(\d+)", t[i - 1]) if i > 0 else None
+    return name, int(got.group(1)) if got else None, owned
 
 
 # ---------- during a script run ----------
@@ -488,7 +522,8 @@ class GoalWatch:
         now, readings = time.time(), []
         if self.named and now - self.poll_at >= GOAL_POLL:
             self.poll_at = now
-            drops = results_drops()
+            reply = mod_send(f"itemsof {DROP_LIST}", timeout=6.0)
+            drops = parse_drops(reply) if reply and reply.startswith("ok") else None
             if drops:   # a drop list with named entries is showing
                 if now - self.last > GOAL_GAP:   # a new results screen
                     self.read, self.absent = False, False

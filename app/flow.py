@@ -90,18 +90,23 @@ def text(*texts, exact=True, usable=True):
     return check
 
 
-# a screen's generic way out: its Back, else a close (first one found, in this order)
-BACK_ENDS = ("/back", "/Back", "Btn_Close", "/close", "/btn_close")
-
-
-def first_end(els, ends):
-    """The first of these elements whose path ends with ends[0], else with ends[1] ..., or None."""
-    return next((e for end in ends for e in els if e["path"].endswith(end)), None)
-
-
 def gone(check):
     """Matches while `check` doesn't (a loading list gone, a window closed)."""
     return lambda s: None if check(s) else True
+
+
+def all_of(*checks):
+    """All of them match; the match is the first one's."""
+    def check(s):
+        got = [c(s) for c in checks]
+        return got[0] if all(got) else None
+    return check
+
+
+def any_of(*checks):
+    def check(s):
+        return next((m for m in (c(s) for c in checks) if m), None)
+    return check
 
 
 def inside(check, *parts, up=1):
@@ -188,6 +193,9 @@ class Run:
         self.rounds = self.presses = 0
         self.screen = None
         self.current = None            # the step acting now (an action's fail() is about it)
+        self.waiting_names = []        # names of steps currently being waited for
+        self.on_step = None            # optional callback(waiting_names)
+        self._reloaded = None          # (new_flow, entry_names) set while paused
 
     # ----- what the actions use -----
     def lag(self):
@@ -320,6 +328,9 @@ class Run:
         f = self.flow
         start = self.now()
         waiting, came_from = self.resolve(f.entry), None
+        self.waiting_names = [s.name for s in waiting]
+        if self.on_step:
+            self.on_step(self.waiting_names)
         deadline = start + f.entry_timeout * self.lag()
         in_error = False
         self.emit("start", None, ", ".join(s.name for s in waiting))
@@ -328,6 +339,18 @@ class Run:
                 raise Stop()
             pause = getattr(self.c, "wait_if_paused", None)
             if pause and pause():          # the game may have been used meanwhile: look again
+                if self._reloaded:
+                    new_flow, entry_names = self._reloaded
+                    self._reloaded = None
+                    f = self.flow = new_flow
+                    waiting = self.resolve(entry_names)
+                    came_from = None
+                    self.waiting_names = [s.name for s in waiting]
+                    if self.on_step:
+                        self.on_step(self.waiting_names)
+                    if not waiting:
+                        self.emit("done", None)
+                        return ""
                 deadline = self.now() + self.wait_for(came_from)
             if self.now() - start > f.timeout * self.lag():
                 self.fail(f"the whole task took over {f.timeout * self.lag() / 60:.0f} min", "",
@@ -369,6 +392,9 @@ class Run:
                 if step.anchor:
                     self.anchors[step.anchor] = step.name
                 waiting, came_from = self.resolve(step.next), step
+                self.waiting_names = [s.name for s in waiting]
+                if self.on_step:
+                    self.on_step(self.waiting_names)
                 if step.end or not waiting:
                     self.emit("done", step)
                     return step.name

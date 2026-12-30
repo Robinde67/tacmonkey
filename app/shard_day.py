@@ -1,8 +1,8 @@
 """Today's box farm shards (2.2): every stage's shards with the event or Genesis chapter they came
-from, kept for the game's day (it changes at 00:00 GMT) and the one before. The Box events page's Shards
-popup reads it; a new day starts empty.
+from, kept for the game's day (it changes at 00:00 GMT). The Box events page's Shards popup reads
+it; a new day starts it empty.
 
-    {"day": "2026-12-13", "rows": {"<source>": {"<unit>": shards}}, "last": {"day", "rows"}}
+    {"day": "2026-12-13", "rows": {"<source>": {"<unit>": shards}}}
 """
 import datetime
 import json
@@ -15,24 +15,19 @@ _lock = threading.Lock()
 
 
 def game_day(now=None):
-    """The game's day: it changes at 00:00 GMT, whatever the PC's time zone."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     return now.strftime("%Y-%m-%d")
 
 
-def day_before(day):
-    """The game day before "2026-12-13"."""
-    return (datetime.date.fromisoformat(day) - datetime.timedelta(days=1)).isoformat()
-
-
 def load(path=None):
-    """Today's {"day", "rows"}, with "last": the same of the day before."""
-    d, day = app_config.read_dict(path or FILE), game_day()
-    rows = lambda x, of: x["rows"] if isinstance(x, dict) and x.get("day") == of \
-        and isinstance(x.get("rows"), dict) else {}  # noqa: E731
-    before = day_before(day)
-    return {"day": day, "rows": rows(d, day),
-            "last": {"day": before, "rows": rows(d, before) or rows(d.get("last"), before)}}
+    path = path or FILE
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    if not isinstance(d, dict) or d.get("day") != game_day() or not isinstance(d.get("rows"), dict):
+        return {"day": game_day(), "rows": {}}
+    return d
 
 
 def add(source, got, path=None):

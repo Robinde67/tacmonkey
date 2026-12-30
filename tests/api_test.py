@@ -22,6 +22,7 @@ sys.path.insert(0, str(APP))
 
 import api  # noqa: E402
 import unattended  # noqa: E402
+assert api.QUEUE is True, "2.5: the routine (My Day) is on"
 import web_models  # noqa: E402
 
 
@@ -789,116 +790,16 @@ def t_box_done_today_and_my_day():
     box_farm.DayCounter().note(a._box.plan("e1")[0]["key"], 0, 3)
 
 
-def t_box_hand_picked_stages_keep_it_on():
-    """3.1.3: clearing the units doesn't switch off an event with a stage ticked by hand."""
-    a = _boxed()
-    for clear in (lambda: a.box_want("e1", "Orion", False), lambda: a.box_want_all("e1", False),
-                  lambda: a.box_want_everywhere("Orion", False), lambda: a.box_ex("e1", False)):
-        a.box_forget_picks("e1")
-        a.box_want_all("e1", False)
-        assert not _ev(a.box_view(), "e1")["on"]
-        a.box_want("e1", "Orion", True)
-        off = next((s["key"] for s in a._box.plan("e1") if not s["on"]), None)
-        a.box_stage("e1", off, True)
-        clear()
-        a.box_want_all("e1", False)
-        assert _ev(a.box_view(), "e1")["on"] and a._box.keys("e1") == {off}, a._box.setup("e1")
-
-
-def t_box_page_while_the_list_is_swapped():
-    """3.1.3: the page asked for its view while a check for new events swapped the list."""
-    a = _boxed()
-    bad, end = [], time.time() + 1.0
-
-    def swap():
-        while time.time() < end:
-            a._box.reload({"format": 1, "events": {}})
-            a._box.reload(_live())
-
-    def look():
-        while time.time() < end:
-            try:
-                a._box.view()
-                a._box.day_text()
-            except Exception as e:
-                bad.append(repr(e))
-                return
-    ts = [threading.Thread(target=f) for f in (swap, look, look)]
-    [t.start() for t in ts]
-    [t.join() for t in ts]
-    assert not bad, bad
-
-
-def t_box_sets_in_my_day():
-    """3.1.3: Genesis Hard, or a set of picked events, as a My Day task of its own."""
-    a = _boxed()
-    a.box_want("e1", "Orion", True)
-    a.box_want("gen16", "Helene", True)
-    ids = lambda t: [j[1] or "genesis" for j in a._box.jobs(a._box_only(t))]  # noqa: E731
-    task = lambda tid: next(t for t in a.queue_tasks() if t["id"] == tid)  # noqa: E731
-    every = ids({"kind": "box", "id": "box", "all": True})
-    assert "e1" in every and "genesis" in every and ids(task("box")) == every
-    before = {t["id"] for t in a.queue_tasks()}
-    v = a.queue_add("box", "genesis")
-    gen = next(t for t in v["tasks"] if t["id"] not in before)
-    at = [t["id"] for t in v["tasks"]]
-    assert gen["title"] == "Genesis Hard" and gen["on"] and at.index(gen["id"]) == at.index("box") - 1
-    assert ids(task(gen["id"])) == ["genesis"] and "genesis" not in ids(task("box"))
-    assert next(t for t in v["tasks"] if t["id"] == "box")["detail"].split(" · ")[1] == "without Genesis Hard"
-    a.queue_set(gen["id"], "on", False)   # not ticked today: still not the other task's
-    assert "genesis" not in ids(task("box"))
-    before.add(gen["id"])
-    v = a.queue_add("box", "set")
-    one = next(t for t in v["tasks"] if t["id"] not in before)
-    assert one["title"] == "Box event set 1" and one["detail"] == "no events picked yet"
-    assert ids(task(one["id"])) == []
-    s = a.box_set_view(one["id"])
-    assert {e["eid"] for e in s["events"]} == set(a._box.events()) and not any(e["in"] for e in s["events"])
-    assert next(e for e in s["events"] if e["eid"] == "genesis")["other"] == "Genesis Hard"
-    s = a.box_set_put(one["id"], "e1", True)
-    a.box_set_put(one["id"], "rubbish", True)
-    assert [e["eid"] for e in s["events"] if e["in"]] == ["e1"] and ids(task(one["id"])) == ["e1"]
-    assert a.box_set_name(one["id"], "  Early   ones ")["name"] == "Early ones"
-    assert "e1" not in ids(task("box")) and set(ids({"kind": "box", "all": True})) == set(every)
-    a.queue_set("box", "on", False)
-    a.queue_add("box")                    # the box page's Add to queue ticks the task for the rest
-    assert task("box")["on"] and len(a._box_sets()) == 2 and not task(gen["id"])["on"]
-    assert a._box_work(a._runner, lambda e: False) == "Nothing ticked in these box events."
-    task(one["id"])["events"] += ["gone", 5]   # an event that ended, an odd settings file
-    assert a.today() and ids(task(one["id"])) == ["e1"]
-    a.box_set_put(one["id"], "e1", False)
-    assert "e1" in ids(task("box"))
-    a.queue_remove(one["id"])
-    a.queue_remove("box")                 # the task itself stays, unticked
-    assert not any(t["id"] == one["id"] for t in a.queue_tasks()) and not task("box")["on"]
-    assert a.box_set_view(one["id"]) is None
-
-
-def t_box_yesterday():
-    """3.1.3: the Shards window's Yesterday: the shards, and which events were done."""
-    import box_farm
-    import shard_day
-    a = _boxed()
-    a.box_want("e1", "Orion", True)
-    keys = [s["key"] for s in a._box.plan("e1") if s["on"]]
-    row = lambda v: next(e for e in v["events"] if e["name"] == a._box.name("e1"))  # noqa: E731
-    today = shard_day.game_day()
-    was = shard_day.day_before(today)
-    box_farm.DONE_FILE.unlink(missing_ok=True)
-    assert row(a.box_shards(True)) == {"name": a._box.name("e1"), "done": 0, "of": 2, "some": False}
-    # files as 3.1.2 left them yesterday
-    box_farm.DONE_FILE.write_text(json.dumps({"day": was, "done": {keys[0]: {"used": 3, "max": 3}}}),
-                                  encoding="utf-8")
-    shard_day.FILE.write_text(json.dumps({"day": was, "rows": {"A Roar": {"Orion": 5}}}), encoding="utf-8")
-    shard_day.add("A Roar", {"Orion": 2})   # today's first
-    box_farm.DayCounter().note(keys[1], 1, 3)
-    v, y = a.box_shards(), a.box_shards(True)
-    assert (v["day"], v["total"], v["before"]) == (today, 2, False)
-    assert (y["day"], y["total"], y["before"]) == (was, 5, True), y
-    assert row(v) == {"name": a._box.name("e1"), "done": 0, "of": 2, "some": True}
-    assert row(y) == {"name": a._box.name("e1"), "done": 1, "of": 2, "some": True}
-    shard_day.FILE.unlink()
-    box_farm.DONE_FILE.unlink()
+def t_queue_held_out():
+    api.QUEUE = False
+    try:
+        a = fresh()
+        info = a.info()
+        assert info["queue"] is False and info["page"] == "scripts", info
+        assert a.queue_start() is False, "queue_start ran with the queue off"
+        assert not a._runner.busy()
+    finally:
+        api.QUEUE = True
 
 
 def t_bridge():
@@ -1859,56 +1760,6 @@ def _shared(name):
     out = DATA / f"shared{script_share.SHARE_EXT}"
     script_share.export_script(name, str(out))
     return out.read_bytes()
-
-
-def t_a_shared_script_keeps_its_button_names():
-    """3.1.2: every name the app lets you type comes in again ("ar!" was refused as unsafe); a path
-    or a name Windows can't use doesn't."""
-    import io
-    import zipfile
-
-    import cv2
-    import numpy as np
-    import script_share
-    import script_store
-    a = fresh()
-    names = ["ar", "ar!_2", "ar!_3", "!go", "50% (x2) & more", "it's #1", "try again"]
-    src = script_store.script_dir("Odd names")
-    src.mkdir(parents=True, exist_ok=True)
-    for n in names:
-        assert a._cz_name("Odd names", n, None) == (n, None)
-        cv2.imwrite(str(src / f"{n}.png"), np.random.randint(0, 255, (20, 40, 3), np.uint8))
-    (src / "script.json").write_text(json.dumps({
-        "use": [f"Odd names/{n}" for n in names], "order": ["ar!", "try again", "ar"],
-        "steps": {"ar!_2": "ar!", "ar!_3": "ar!"}, "options": {"ar!": ["top"]}}), encoding="utf-8")
-    (src / script_share.SPOTS_FILE).write_text('{"ar!": [0.5, 0.25]}', encoding="utf-8")
-    raw, made = _shared("Odd names"), []
-    try:
-        file = DATA / "odd.tacscript"
-        file.write_bytes(raw)
-        new, n, _ = script_share.import_script(file)
-        made.append(new)
-        assert n == len(names) and {f.stem for f in script_store.script_dir(new).glob("*.png")} == set(names)
-        assert script_store.step_map(new) == {"ar!_2": "ar!", "ar!_3": "ar!"}
-        assert script_store.priority_order(new)[:3] == ["ar!", "try again", "ar"]
-        assert script_store.step_options(new)["ar!"] == {"top"}
-        assert list(script_share.load_spots(new)["ar!"]) == [0.5, 0.25]
-        before = set(script_store.list_scripts())
-        for bad in ("../x", "..\\x", "a/b", "C:x", ".hidden", "a>b", 'a"b', "a\n", "", " x", "x" * 200):
-            buf = io.BytesIO()
-            with zipfile.ZipFile(buf, "w") as z:
-                z.writestr("manifest.json", json.dumps({"format": 1, "name": "Bad", "images": {bad: {}}}))
-                z.writestr(f"images/{bad}.png", (src / "ar.png").read_bytes())
-            file.write_bytes(buf.getvalue())
-            try:
-                made.append(script_share.import_script(file)[0])
-                raise AssertionError(f"took {bad!r}")
-            except script_share.ShareError as e:
-                assert "can't use" in str(e), e
-        assert set(script_store.list_scripts()) == before
-    finally:
-        for n in ["Odd names", *made]:
-            shutil.rmtree(script_store.script_dir(n), ignore_errors=True)
 
 
 def t_the_two_battle_settings():

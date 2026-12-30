@@ -13,7 +13,7 @@ from customize_model import WHEN_TEXT, EXTRA_OPTIONS
 
 WHEN_ABOUT = {"tap": "the usual", "top": "when it shows more than once",
               "other": "e.g. OK on a popup", "spot": "a place, not the picture"}
-PICTURES = ("Images (*.png;*.jpg;*.jpeg;*.webp;*.bmp)",)   # for the file dialog
+BAD_NAME = set('\\/:*?"<>|')
 SIDE = 0.05   # a next step under this share isn't listed
 
 
@@ -56,38 +56,6 @@ class EditorMixin:
             return []
         return list(r) if isinstance(r, (list, tuple)) else [r]
 
-    ASKS = {"open": "Picking a file", "save": "Saving a file", "folder": "Picking a folder"}
-
-    def _pick(self, kind, **kw):
-        """(the path picked in the window's file dialog, None), or (None, what the page is told)."""
-        try:
-            paths = self._cz_dialog(kind, **kw)
-        except Exception as e:
-            what = "folder" if kind == "folder" else "file"
-            return None, {"error": f"couldn't open the {what} dialog ({e})"}
-        if paths is None:
-            return None, {"error": f"{self.ASKS[kind]} needs the TACMonkey window"}
-        if not paths:
-            return None, {"cancel": True}
-        return str(paths[0]), None
-
-    @staticmethod
-    def _cut_width():
-        """The window width a picture from a file counts as cut at: the game's now, else a usual one."""
-        try:
-            import gamewin
-            _, region = gamewin.find_window()
-        except Exception:
-            region = None
-        return region[2] if region else 2405
-
-    def _use_threshold(self):
-        """The match threshold from Settings, for the farm code (kept as it was if it's odd)."""
-        try:
-            app_config.THRESHOLD = min(0.99, max(0.5, float(self._s.get("threshold") or 0.85)))
-        except (TypeError, ValueError):
-            pass
-
     # ----- the view -----
     def cz_view(self, script=None):
         script = self._cz_script(script)
@@ -96,14 +64,13 @@ class EditorMixin:
         flow = v["flow"]
         pairs, pressed = flow["pairs"], flow["pressed"]
         title = {s["key"]: s["title"] for s in v["steps"]}
-        used = {s: set(script_store.used_ids(s)) for s in script_store.list_scripts() if s != script}
-        used["every script"] = set(script_store.every_script_ids())
-
-        def entry(b):
-            return {"id": b["id"], "name": b["name"], "home": b["home"], "pic": self._cz_pic(b)}
+        users = {}
 
         def look(b):
-            return {**entry(b), "others": [s for s, ids in used.items() if b["id"] in ids]}
+            if b["id"] not in users:
+                users[b["id"]] = [u for u in m.users(b["id"]) if u != script]
+            return {"id": b["id"], "name": b["name"], "home": b["home"], "pic": self._cz_pic(b),
+                    "others": users[b["id"]]}
 
         def nexts(k):
             out = sum(n for (a, _), n in pairs.items() if a == k)
@@ -125,8 +92,10 @@ class EditorMixin:
         return {"script": script, "steps": steps, "counter": v["counter"], "learned": v["learned"],
                 "presses": sum(pressed.values()), "order": order,
                 "builtins": [{**b, "pic": png_url(badge, 160)} for b in v["builtins"]],
-                "every": [entry(b) for b in v["every"]],
-                "markers": [entry(b) for b in v["markers"]],
+                "every": [{"id": b["id"], "name": b["name"], "home": b["home"],
+                           "pic": self._cz_pic(b)} for b in v["every"]],
+                "markers": [{"id": b["id"], "name": b["name"], "home": b["home"],
+                             "pic": self._cz_pic(b)} for b in v["markers"]],
                 "can_undo": bool(m.undo_stack),
                 "undo": m.undo_stack[-1][0] if m.undo_stack else "",
                 "custom_order": bool(script_store.priority_order(script)),
@@ -240,7 +209,7 @@ class EditorMixin:
         name = str(name or "").strip()
         if not name:
             return None, "Give the new button a name (e.g. go, confirm, try again)"
-        if script_store.BAD_CHARS & set(name) or name.startswith("."):
+        if BAD_NAME & set(name) or name.startswith("."):
             return None, 'A name can\'t contain \\ / : * ? " < > |'
         if (script_store.script_dir(script) / f"{name}.png").exists():
             return None, f"{name} is already in this script's folder: pick another name"
@@ -251,7 +220,7 @@ class EditorMixin:
         if replace:
             self._runner.log(f"Replaced the picture of {name} ({home})", "good")
             return ""
-        what = self._cz(script).add(f"{home}/{name}", step)
+        what = self._cz(script).picked(home, name, step)
         self._runner.log(f"{script}: {what}", "good")
         return what
 
@@ -295,18 +264,29 @@ class EditorMixin:
             name, err = self._cz_name(script, name, step)
             if err:
                 return {"error": err}
-        path, no = self._pick("open", file_types=PICTURES)
-        if no:
-            return no
+        try:
+            paths = self._cz_dialog("open", file_types=("Images (*.png;*.jpg;*.jpeg;*.webp;*.bmp)",))
+        except Exception as e:
+            return {"error": f"couldn't open the file dialog ({e})"}
+        if paths is None:
+            return {"error": "Picking a file needs the TACMonkey window"}
+        if not paths:
+            return {"cancel": True}
         cv2, np = app_config.cv2, app_config.np
         try:
-            img = cv2.imdecode(np.frombuffer(open(path, "rb").read(), "uint8"),
+            img = cv2.imdecode(np.frombuffer(open(paths[0], "rb").read(), "uint8"),
                                cv2.IMREAD_UNCHANGED)
         except OSError:
             img = None
         if img is None:
             return {"error": "Couldn't read that image"}
-        script_store.save_image(home, name, img, self._cut_width())
+        try:
+            import gamewin
+            _, region = gamewin.find_window()
+        except Exception:
+            region = None
+        width = region[2] if region else 2405   # cut at the game's size now (else a usual size)
+        script_store.save_image(home, name, img, width)
         what = self._cz_after_picture(script, home, name, step, replace)
         v = self.cz_view(script)
         v["what"] = what or f"New picture for {name}"
@@ -359,7 +339,10 @@ class EditorMixin:
             except Exception as e:
                 checks[script] = {"key": key, "error": f"Check failed: {e!r}"}
             self._runner.put("cz")
-        self._use_threshold()
+        try:
+            app_config.THRESHOLD = min(0.99, max(0.5, float(self._s.get("threshold") or 0.85)))
+        except (TypeError, ValueError):
+            pass
         checks[script] = {"key": key, "busy": True}
         threading.Thread(target=job, daemon=True).start()
         return self.cz_view(script)
@@ -368,10 +351,16 @@ class EditorMixin:
     def cz_export(self, script):
         import script_share
         script = self._cz_script(script)
-        path, no = self._pick("save", save_filename=f"{script}{script_share.SHARE_EXT}",
-                              file_types=(f"TACMonkey script (*{script_share.SHARE_EXT})",))
-        if no:
-            return no
+        try:
+            paths = self._cz_dialog("save", save_filename=f"{script}{script_share.SHARE_EXT}",
+                                    file_types=(f"TACMonkey script (*{script_share.SHARE_EXT})",))
+        except Exception as e:
+            return {"error": f"couldn't open the file dialog ({e})"}
+        if paths is None:
+            return {"error": "Saving a file needs the TACMonkey window"}
+        if not paths:
+            return {"cancel": True}
+        path = paths[0]
         if not path.lower().endswith(script_share.SHARE_EXT):
             path += script_share.SHARE_EXT
         try:
@@ -389,10 +378,15 @@ class EditorMixin:
 
     def cz_import_buttons(self, script=None):
         """Copy buttons and scripts in from another copy of TACMonkey (a folder)."""
-        path, no = self._pick("folder")
-        if no:
-            return no
-        images, scripts, skipped = script_store.import_buttons(path)
+        try:
+            paths = self._cz_dialog("folder")
+        except Exception as e:
+            return {"error": f"couldn't open the folder dialog ({e})"}
+        if paths is None:
+            return {"error": "Picking a folder needs the TACMonkey window"}
+        if not paths:
+            return {"cancel": True}
+        images, scripts, skipped = script_store.import_buttons(paths[0])
         if not images and not scripts:
             return {"error": f"Everything there is already here ({skipped} files)" if skipped else
                     "No button pictures there: pick the folder that holds buttons and/or scripts"}

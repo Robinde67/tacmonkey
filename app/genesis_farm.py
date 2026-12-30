@@ -21,7 +21,6 @@ import re
 import sys
 import threading
 import time
-from collections import Counter
 
 import app_config
 import battle
@@ -33,10 +32,10 @@ import stats
 import unattended
 import way_back
 from mod_client import LAG_MAX, POLL, ModClient, Stop
-from party import KEEP
 
 SHARDS_FILE = app_config.RES_DIR / "genesis_shards.json"
 EXTRA_FILE = app_config.RES_DIR / "genesis_extra.json"
+ALL_EXTRA = "ALL"            # the Ex farm's "every Extra stage" pick (a key in genesis_extra.json)
 AP_ITEM = "Alchemy Drops"   # exact row name; not "Alchemy Droplets" / event drops
 AP_PCS = 7                  # Alchemy Drops per refill unless the leaf settings say otherwise
 # 2.2: the mini leaves, used first or only when the Leaves page says so. Their exact row name
@@ -63,7 +62,8 @@ QUEST_BTN = (0.836, 0.512)
 DIFF = (0.127, 0.168)
 NODES = ((0.1936, 0.4195), (0.3258, 0.5738), (0.4627, 0.4195), (0.5977, 0.5738), (0.7318, 0.4195))
 POPUP_TITLE, POPUP_OK = (0.40, 0.40), (0.5, 0.641)
-NOTICE = (0.5, 0.35)   # e.g. "Clear ... EX 1 to unlock." + its OK
+PEDDLER = "UnlockGuerrillaShopPopup"   # the Peddler Shop popup; its View Later is btn_cancel
+NOTICE, NOTICE_OK = (0.5, 0.35), (0.5, 0.672)   # e.g. "Clear ... EX 1 to unlock." + its OK
 MODES = {  # map switch sprite, how the stage popup ends its title, log label
     "hard": ("btn_scenario_hard", r"Hard", "Hard"),
     "extra": ("btn_scenario_extra", r"(?:Extra|EX)", "EX"),
@@ -445,15 +445,11 @@ class GenesisFarm(ModClient):
                              "(its picture is in the popups folder)", "popup")
             self.say("  A popup the farm doesn't know is up, with no Close / Cancel / Back - "
                      "paused. Close it in the game, then press Resume (F8)", "bad")
-            return self.pause_for_you("A popup the farm doesn't know")
+            notify.notify("TACMonkey paused", "A popup the farm doesn't know")
+            self.pause.set()
+            self.wait_if_paused()
+            return True
         return False
-
-    def pause_for_you(self, why):
-        """Pause until you press Resume (said on the desktop too). True: it was paused."""
-        notify.notify("TACMonkey paused", why)
-        self.pause.set()
-        self.wait_if_paused()
-        return True
 
     def server_retry(self, btn):
         """The server error popup: Retry (up to gamewin.SERVER_RETRIES tries, SERVER_GAP s
@@ -467,13 +463,17 @@ class GenesisFarm(ModClient):
                              f"{gamewin.SERVER_RETRIES} times", "server")
             self.say(f"  {gamewin.SERVER_ERROR}: Retry didn't help {gamewin.SERVER_RETRIES} "
                      "times - paused. Check the game's connection, then press Resume (F8)", "bad")
-            return self.pause_for_you("The game couldn't reach the server")
+            notify.notify("TACMonkey paused", "The game couldn't reach the server")
+            self.pause.set()
+            self.wait_if_paused()
+            return True
         n = gamewin.server_retry_pressed()
         self.press(btn)
         self.log(f"  {gamewin.SERVER_ERROR} - Retry (try {n} of {gamewin.SERVER_RETRIES})")
         self.sleep(gamewin.SERVER_GAP)
         return True
 
+    dismiss_peddler = dismiss_popup   # its old name
 
     def close_popups(self):
         for _ in range(4):
@@ -492,10 +492,13 @@ class GenesisFarm(ModClient):
                     self.log("  A question was showing - Cancel")
                 self.tap((ok["x"], ok["y"]))
             elif "GenesisQuestConfirm" in here or "QuestDetail" in here:
+                # Wait until the popup's own buttons are active and done sliding in
+                self.wait_for(lambda: any(("GenesisQuestConfirm" in e["path"] or "QuestDetail" in e["path"])
+                                          and e["top"] and e["on"] for e in self.elements()), 1.0)
                 self.tap(OUTSIDE)
             else:
                 return
-            self.wait_for(lambda: self.probe(OUTSIDE) != here, 2.5)
+            self.wait_for(lambda: self.probe(OUTSIDE) != here, 0.6)
             self.sleep(SETTLE)
 
     def notice(self):
@@ -512,7 +515,7 @@ class GenesisFarm(ModClient):
     def open_chapter(self, iname):
         self.go_genesis()
         self.send(f"scroll {LIST_X} {SLOTS[1]} 1")
-        self.sleep(0.4)
+        self.sleep(0.2)
         for _ in range(9):
             for y in SLOTS:
                 if self.chapter_in_slot(y) == iname:
@@ -539,7 +542,7 @@ class GenesisFarm(ModClient):
                 self.wait_for(lambda: self.inspect(DIFF) != pics, 2.5)
                 self.sleep(SETTLE)   # the nodes redraw
             else:
-                self.sleep(0.5)
+                self.sleep(0.2)
         raise RuntimeError(f"couldn't switch the map to {self.label}")
 
     def popup_title(self):
@@ -586,7 +589,7 @@ class GenesisFarm(ModClient):
             if not btn:
                 return v
             self.press(btn)
-            self.sleep(0.4)
+            self.sleep(0.08)
             if self.slider_value() == v:   # didn't move: limit reached
                 return v
         return self.slider_value()
@@ -597,7 +600,8 @@ class GenesisFarm(ModClient):
     def success_ok(self):
         """The OK of the "AP successfully replenished" popup, if it's up - only that exact
         button, so the Alchemy Drops amount step's OK is never pressed a second time."""
-        return self.find(path_end=self.SUCCESS_OK)
+        return next((e for e in self.elements() if e["top"] and e["on"]
+                     and e["path"].endswith(self.SUCCESS_OK)), None)
 
     def close_success(self, wait):
         """Press the success popup's OK - waiting up to `wait` s for it - until it's gone.
@@ -751,6 +755,7 @@ class GenesisFarm(ModClient):
     def screen_state(self):
         els = [e for e in self.elements() if e["top"]]
         paths = " ".join(e["path"] for e in els)
+        alltext = " ".join(e["text"] for e in els).replace("\xa0", " ")
         if any(obj in paths for _, obj, _, _ in gamewin.KNOWN_POPUPS):
             return "popup", els
         if "RaidResultWindow" in paths:
@@ -807,7 +812,6 @@ class GenesisFarm(ModClient):
                 self.press(ok)
                 if not did_skip:
                     self.log(f"  {key}: skipping {n}x")
-                self.skips = n or self.skips   # what the stats count as its runs
                 did_skip = True
                 skipped_at = time.time()
                 self.state_left("skipdialog", 3)
@@ -862,82 +866,28 @@ class GenesisFarm(ModClient):
                 self.sleep(0.25)
         raise RuntimeError(f"{key}: stuck after skipping")
 
-    def note_skipped(self, key, used, most, skipped, day):
-        """After skip_stage: the attempts it used today. A stage it couldn't skip, or skipped
-        fewer times than it has attempts, still has the others (3.1.3: it counted as done)."""
-        if skipped and self.counter is not None:
-            self.counter.note(key, min(most, used + max(1, self.skips)), most, day)
-
     def reward_shards(self, els):
         """(name, count) for the unit shards (and, on Extra stages, Diagram Pieces) on the
-        rewards screen; None while its drop list isn't there to read.
-
-        The game makes only the rows near the view (about 10, 7 of them in view) and hands them
-        on as the list scrolls: a skip with more kinds of loot has to be read at its end too, and
-        in between when the two reads don't meet."""
-        if not self.reward_node(els):
+        rewards screen; None while its drop list isn't there to read."""
+        node = next((e for e in els if "itemlist" in e["path"] and e["path"].endswith("dropitem")), None)
+        if not node:
             return None
-        rows, found = self.reward_page(els)
-        shown = sum(1 for e in els if e["top"] and self.is_reward(e))
-        if len(rows) > shown:
-            for v in (1, 1 / 3, 2 / 3):
-                more, drops = self.scrolled_page(v)
-                if not more:
-                    self.log("  (the rest of the rewards list couldn't be read - "
-                             "shards may be missing)")
-                    break
-                found |= drops   # the most of each seen at once: a row in two reads counts once
-                if v == 1 and rows & more:
-                    break        # the start and the end meet: that was all of it
-        return [(name, n) for (name, n, _row), times in found.items() for _ in range(times)]
-
-    @staticmethod
-    def is_reward(e):
-        return "itemlist" in e["path"] and e["path"].endswith("dropitem")
-
-    def reward_node(self, els):
-        """A drop to point the mod at: one in view, else any."""
-        drops = [e for e in els if self.is_reward(e)]
-        return next((e for e in drops if e["top"]), drops[0] if drops else None)
-
-    def scrolled_page(self, v):
-        """reward_page with the list moved to v (0 its start, 1 its end). A popup that opened on
-        top is closed and the page read again."""
-        for _ in range(3):
-            node = self.reward_node(self.elements())
-            if node:
-                self.send(f"scroll {node['x']:.3f} {node['y']:.3f} {v:.3f}")
-                rows, drops = self.reward_page(self.settled(2.0))
-                if rows:
-                    return rows, drops
-            if not self.dismiss_popup():
-                self.sleep(0.3)
-        return set(), Counter()
-
-    def reward_page(self, els):
-        """The rows the drop list holds now: (all of them as a set, a Counter of the shards as
-        (name, count, row))."""
-        node = self.reward_node(els)
-        reply = self.send(f"items {node['x']:.3f} {node['y']:.3f}", timeout=10) if node else ""
-        rows, out = set(), Counter()
-        for chunk in (reply or "").split(" ||| ")[1:]:
-            row = re.search(r"\bm_Index=(\d+)", chunk)   # which drop of the list it shows
-            row = row.group(1) if row else ""
-            t = self.texts(chunk)
-            what = re.search(r"\bname=([^,<>]+)", chunk)
-            rows.add((what.group(1) if what else " ".join(t), row))
+        reply = self.send(f"items {node['x']:.3f} {node['y']:.3f}", timeout=10)
+        out = []
+        for chunk in reply.split(" ||| ")[1:]:
             m = re.search(r"name=([^,<>]+?)(?:'s|’s)? Soul Shard\s*(?:<[^>]*>\s*)*,type=UnitPiece", chunk)
             if not m and self.mode == "extra":
                 m = re.search(r"name=([^,<>]+ Diagram Piece)\s*(?:<[^>]*>\s*)*,type=ItemPiecePiece", chunk)
             if m:
                 # labels read e.g. "*", "3", "(Owned: 49)" - the count sits right before "(Owned"
+                t = self.texts(chunk)
                 n = next((int(t[i - 1]) for i in range(1, len(t))
                           if t[i].startswith("(Owned") and t[i - 1].isdigit()), None)
                 name = m.group(1)
                 if self.mode == "extra" and not name.endswith("Diagram Piece"):
                     name += " Soul Shard"   # elemental shards: "Thunder Soul Shard", not "Thunder"
-                out[name, n if n is not None else 1, row] += 1
-        return rows, out
+                out.append((name, n if n is not None else 1))
+        return out
 
     def farm_stage(self, st):
         key = st["stage"] if self.mode == "hard" else f"EX {st['stage']}"
@@ -985,11 +935,8 @@ class GenesisFarm(ModClient):
             self.play_stage(self.day_key(st), key, most,
                             lambda: self.on_map() and not self.popup_title(), want=want)
             return
-        # an EX stage has one attempt a day, a Hard one what's left of its 3
-        used, most = att or (0, SKIPS if self.mode == "hard" else 1)
-        self.skips, day = max(1, most - used), self.counter and self.counter.today()
         got, skipped = self.skip_stage(key)
-        self.note_skipped(self.day_key(st), used, most, skipped, day)
+        self.note_done(st, att[1] if att else SKIPS)   # skipped, or no attempts left
         if not skipped:
             self.miss(key, "couldn't skip",
                       f"  {key}: no attempts left today - skipped" if self.mode == "hard" else
@@ -1023,7 +970,7 @@ class GenesisFarm(ModClient):
     # ---------- playing on auto (instead of the skip): the box farm's way, 2.2 for Genesis too ----------
     def party_for(self, key):
         p = self.party(key) if callable(self.party) else self.party
-        return p or KEEP
+        return p or "Keep current"
 
     def play_stage(self, key, name, most, back_here, close_popups=None, want=()):
         """On the team screen: self.skips runs on auto (the attempts left today), with the
@@ -1038,7 +985,7 @@ class GenesisFarm(ModClient):
         self._player.want = frozenset(want)
         self._player.most_retreats = box_retreat.most(self.retreat_most)
         self.playing = True
-        runs, day = self.skips, self.counter.today()
+        runs = self.skips
         try:
             got, played = self._player.play_stage(name, runs, back_here, self.party_for(key))
         except BaseException:
@@ -1047,8 +994,8 @@ class GenesisFarm(ModClient):
             if got:
                 self.got_shards(f"{name} (part)", got)
             raise
+        self.counter.note(key, most, most)
         if played:
-            self.counter.note(key, min(most, most - runs + played), most, day)
             self.got_shards(name, got)
         else:
             self.miss(name, "not played", f"  {name}: no run was played")
@@ -1066,7 +1013,7 @@ class GenesisFarm(ModClient):
                 continue
             if not self.dismiss_popup():
                 close_popups()
-            self.sleep(0.5)
+            self.sleep(0.15)
         raise RuntimeError(f"{name}: didn't get back to the event after playing")
 
     def back_to_map(self, key, on_map, close_popups):
@@ -1220,7 +1167,7 @@ class GenesisFarm(ModClient):
         return True
 
     def run(self, units, counts=None, solo=False, own=None):
-        """units: unit names (Hard) or chapters like "ch15" / "ALL" (Extra).
+        """units: unit names (Hard) or chapters like "ch15" / ALL_EXTRA (Extra).
         counts: {unit: how many of its stages to farm} (missing = all of them).
         solo: Hard only - leave out stages shared with units that aren't picked.
         own: Hard only - exactly these stages ("19-1"), whatever the units, counts and solo say;
@@ -1248,8 +1195,7 @@ class GenesisFarm(ModClient):
                  f"{len(order)} {self.label} stages"
                  f"{' (solo stages only)' if solo and self.mode == 'hard' else ''}: "
                  f"{', '.join(s['stage'] for s in order)}")
-
-        def farm():
+        try:
             chapter = None
             for st in order:
                 if self.wait_if_paused():
@@ -1276,13 +1222,6 @@ class GenesisFarm(ModClient):
                         if not self.grace(st, e):
                             raise
             self.go_genesis()
-        return self.run_to_end(name, farm)
-
-    def run_to_end(self, name, farm):
-        """farm() to its end, a Stop, the leaf limit, a lost battle or an error (raised on): each
-        with the shards and what was skipped in the log. Returns why it ended."""
-        try:
-            farm()
             self.log(f"{name} finished. {self.shard_summary()}")
             self.skip_report()
             return "Finished."
@@ -1308,7 +1247,7 @@ class GenesisFarm(ModClient):
 
 
 def load_data(mode="hard"):
-    """{pick: {"stages": [...]}}: units (Hard) or chapters ("ch15") + "ALL" (Extra)."""
+    """{pick: {"stages": [...]}}: units (Hard) or chapters ("ch15") + ALL_EXTRA (Extra)."""
     return json.loads((SHARDS_FILE if mode == "hard" else EXTRA_FILE).read_text(encoding="utf-8"))
 
 

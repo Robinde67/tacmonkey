@@ -20,7 +20,7 @@ import time
 
 import app_config
 import way_back
-from mod_client import ModClient, Stop, ok_json
+from mod_client import ModClient, Stop
 
 SCAN_FILE = app_config.APP_DIR / "event_scan.json"
 
@@ -67,20 +67,6 @@ def parse_loot(reply):
         if item not in out:
             out.append(item)
     return out
-
-
-def read_droplist(client):
-    """(loot, the mod's last reply) of the Quest Details that is open."""
-    client.send("scroll 0.5 0.5 0")
-    client.sleep(1.0)
-    loot, reply = [], ""
-    for _ in range(3):
-        reply = client.send("itemsof droplist", timeout=12)
-        loot = parse_loot(reply)
-        if loot:
-            break
-        client.sleep(1.0)
-    return loot, reply
 
 
 class BannerNotice(RuntimeError):
@@ -145,7 +131,7 @@ class EventScanner(ModClient):
                 if not b:
                     raise RuntimeError("not on an event screen - open Quest > Event first")
                 self.tap((b["x"], b["y"]))
-            self.sleep(2.0)
+            self.sleep(0.5)
         raise RuntimeError("couldn't get back to the event list")
 
     # ---------- event list ----------
@@ -153,7 +139,7 @@ class EventScanner(ModClient):
         anchor = self.find(which + "/contents/viewport/list/")
         if anchor:
             self.send(f"scroll {anchor['x']:.4f} {anchor['y']:.4f} {v}")
-            self.sleep(0.6)
+            self.sleep(0.15)
 
     def visible_events(self):
         out = {}
@@ -163,9 +149,9 @@ class EventScanner(ModClient):
                 out.setdefault(m.group(1), e)
         return out
 
-    walk_at, walk_step = 1.0, 0.1   # where the last walk got to, and how far its stops were apart
+    walk_at, walk_step = 1.0, 0.25   # where the last walk got to, and how far its stops were apart
 
-    def walk_events(self, step=0.1, least=0.0125, start=1.0, end=0.0):
+    def walk_events(self, step=0.25, least=0.0125, start=1.0, end=0.0):
         """Scroll the event list from top to bottom: (scroll value, visible_events()) at each
         stop. 2.5.3: a stop that shows none of the banners of the one before went too far - on a
         long list (Event Quest, ~30 banners) a tenth of it is more than the screen shows, and a
@@ -225,7 +211,7 @@ class EventScanner(ModClient):
                     seen.append(name)
         return seen
 
-    def settled_event(self, name, hold=0.5, timeout=4.0):
+    def settled_event(self, name, hold=0.1, timeout=4.0):
         """The event's list entry once it stays in the same place for `hold` s (a list that has
         just opened, from the home screen say, is still sliding in), or None."""
         last, since, end = None, time.time(), time.time() + timeout
@@ -256,7 +242,11 @@ class EventScanner(ModClient):
         if not ok:
             return
         root = next(p for p in ok["path"].split("/") if "Win_Btn_Decide" in p)
-        text = clean(ok_json(self.send(f"texts {root}")) or "")
+        r = self.send(f"texts {root}") or ""
+        try:
+            text = clean(json.loads(r[3:])) if r.startswith("ok ") else ""
+        except ValueError:
+            text = ""
         text = re.sub(r"\s*\|\s*OK$", "", text) or "?"
         self.tap((ok["x"], ok["y"]))
         self.wait_for(lambda: not notice_button(self.elements()), 5)
@@ -335,14 +325,24 @@ class EventScanner(ModClient):
         row, info = hit
         if not info:
             return None, "no magnifier on this row"
+        opened = False
         for _ in range(3):
             self.tap((info["x"], info["y"]))
             if self.wait_for(self.detail_open, 5):
+                opened = True
                 break
-        else:
+        if not opened:
             return None, "Quest Details didn't open"
         self.sleep(0.8)
-        loot, reply = read_droplist(self)
+        self.send("scroll 0.5 0.5 0")
+        self.sleep(1.0)
+        loot, reply = [], ""
+        for _ in range(3):
+            reply = self.send("itemsof droplist", timeout=12)
+            loot = parse_loot(reply)
+            if loot:
+                break
+            self.sleep(1.0)
         self.close_detail()
         return loot, (None if loot else f"no loot read ({reply[:80]})")
 
@@ -394,9 +394,13 @@ class EventScanner(ModClient):
         """The loot of the Quest Details that is open now (for screens the list scan doesn't know)."""
         if not self.detail_open():
             raise RuntimeError("open a quest's details (the magnifier) in the game first")
-        loot, _ = read_droplist(self)
-        if loot:
-            return loot
+        self.send("scroll 0.5 0.5 0")
+        self.sleep(1.0)
+        for _ in range(3):
+            loot = parse_loot(self.send("itemsof droplist", timeout=12))
+            if loot:
+                return loot
+            self.sleep(1.0)
         raise RuntimeError("couldn't read the Loot of the open Quest Details")
 
     def event_choices(self, progress=None):

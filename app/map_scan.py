@@ -9,11 +9,9 @@ finds where each node is (probe hits ".../content(Clone)/top|bottom/icon", inspe
 Uses a farm object for the mod (genesis_farm.GenesisFarm or a subclass): send, probe, inspect,
 tap, press, sleep, wait_for, elements, texts.
 """
+import json
 import re
 import time
-
-from event_scan import read_droplist
-from mod_client import ok_json
 
 MAP = "QuestEventMap"          # in the map screen's paths (GenesisQuestEventMap)
 TOP = "QuestEventTop"          # the event's page with QUEST (GenesisQuestEventTop)
@@ -28,6 +26,8 @@ ATTEMPTS = re.compile(r"(\d+)\s*/\s*(\d+)")
 MODE_PIC = {"Normal": "btn_scenario_normal", "Hard": "btn_scenario_hard",
             "Extra": "btn_scenario_extra"}
 DIFFICULTY = {"Normal": ("Normal",), "Hard": ("Elite", "Hard"), "Extra": ("Extra",)}
+# a name may hold a tag from the game's text: "Ais Wallenstein Soul Shard <br>"
+LOOT_RE = re.compile(r"[<,{]iname=([^,>]+),name=((?:[^,<>]|<[^>]*>)*),type=([^,>]+)")
 ARCHIVE = "EventQuestLibrary"  # the Event Archives (navigator's "archive")
 ARCHIVE_TAB_END = "window/tab/tab_event4"   # its Boss Battle Quest tab
 UNLOCK_POPUP = "QuestArchiveOpenPopup"       # its Confirm Unlock dialog
@@ -63,9 +63,6 @@ class Unavailable(RuntimeError):
         self.why = why
 
 
-NODE_ID = re.compile(r"iname=(QE_[A-Za-z0-9_]+|[A-Z][A-Z0-9_]*QE[A-Z0-9_]*)")   # on a map's node
-
-
 def norm_name(s):
     return " ".join(s.replace("\xa0", " ").split()).casefold()
 
@@ -99,6 +96,16 @@ def event_names(name=None, quests=()):
         t = re.split(r" - |\s+\[", q.get("title") or "")[0].strip()
         if t and t not in out:
             out.append(t)
+    return out
+
+
+def parse_loot(reply):
+    out = []
+    for m in LOOT_RE.finditer(reply or ""):
+        name = re.sub(r"<[^>]*>", "", m.group(2)).replace("\xa0", " ").strip()   # "<br>" etc.
+        item = {"iname": m.group(1), "name": name, "type": m.group(3)}
+        if item not in out:
+            out.append(item)
     return out
 
 
@@ -140,6 +147,7 @@ class MapScanner:
         self.on_free_out = None     # called when a dialog says the day's free unlocks are used
         self.used_up = False        # open_event: it stayed locked because none was left
         self.anew = False           # open_event: go in through the list even if its map is open
+        self.entry_at = {}          # (screen, event_or_name) -> scroll v where it was seen
 
     # ---------- where ----------
     def on_map(self):
@@ -227,11 +235,6 @@ class MapScanner:
             out = [n for n in out if n["difficulty"] in want or n["name"].startswith(tab)]
         return out
 
-    def node_id(self, spot):
-        """The quest id of the node at this spot, or None."""
-        m = NODE_ID.search(self.f.inspect(spot) or "")
-        return m.group(1) if m else None
-
     def node_spots(self, step=0.03):
         """{quest iname: (x, y)} for the nodes on screen: probe a grid over the map, group the
         node hits, inspect each group's middle to name it."""
@@ -255,9 +258,10 @@ class MapScanner:
             x = sum(p[0] for p in g) / len(g)
             y = sum(p[1] for p in g) / len(g)
             for px, py in [(x, y)] + g[:3]:
-                iname = self.node_id((px, py))
-                if iname:
-                    spots.setdefault(iname, (round(px, 4), round(py, 4)))
+                m = re.search(r"iname=(QE_[A-Za-z0-9_]+|[A-Z][A-Z0-9_]*QE[A-Z0-9_]*)",
+                              self.f.inspect((px, py)))
+                if m:
+                    spots.setdefault(m.group(1), (round(px, 4), round(py, 4)))
                     break
         return spots
 
@@ -286,18 +290,13 @@ class MapScanner:
     def open_stage(self, node, spot, wait=8):
         """Tap a node; True once the stage popup naming it is up (within `wait` s). Brackets
         don't count: the popup's text comes back without its closing "]" ("... [Hard" for
-        "... [Hard]"). A title several stages share doesn't tell them apart: then the node's own
-        id has to be this stage's before it's tapped (False: search the map)."""
+        "... [Hard]")."""
+        self.f.tap(spot)
         want = node["name"].split()[-1] if node.get("name") else ""
         flat = lambda s: " ".join(re.sub(r"[\[\]]", " ", s or "").split())
         # a repeated title got the stage's name added by the scan ("... - Hard (Hard Stage 2)"):
         # the popup shows the game's own title
-        title = node.get("title") or ""
-        base = re.sub(r"\s+(\([^()]*\)|#\d+)$", "", title)
-        if base != title and node.get("iname") and not self.f.wait_for(
-                lambda: self.node_id(spot) == node["iname"], 1.5):
-            return False
-        self.f.tap(spot)
+        base = re.sub(r"\s+(\([^()]*\)|#\d+)$", "", node.get("title") or "")
 
         def up():
             title = self.popup_title()
@@ -314,28 +313,42 @@ class MapScanner:
             if not self.popup_up():
                 return True
             if "Win_Btn_Decide" in self.f.probe(NOTICE_OK):
+                self.f.wait_for(lambda: any("Win_Btn_Decide" in e["path"] and e["top"] and e["on"]
+                                            for e in self.f.elements()), 1.0)
                 self.f.tap(NOTICE_OK)
             else:
+                self.f.wait_for(lambda: any(("QuestConfirm" in e["path"] or "QuestDetail" in e["path"])
+                                            and e["top"] and e["on"] for e in self.f.elements()), 1.0)
                 self.f.tap(OUTSIDE)
             # until it's gone (a second popup under it is closed next round)
             before = self.f.probe(OUTSIDE)
-            self.f.wait_for(lambda: self.f.probe(OUTSIDE) != before or not self.popup_up(), 2.0)
-            self.f.sleep(0.2)
+            self.f.wait_for(lambda: self.f.probe(OUTSIDE) != before or not self.popup_up(), 0.6)
         return not self.popup_up()
 
     def read_loot(self):
         """With the stage popup up: the magnifier (Quest Details), its Loot, then close."""
+        opened = False
         for _ in range(4):
             self.f.sleep(0.8)
             if "QuestDetail" in self.f.probe(OUTSIDE):
+                opened = True
                 break
             self.f.tap(INFO)
             if self.f.wait_for(lambda: "QuestDetail" in self.f.probe(OUTSIDE), 4):
+                opened = True
                 break
-        else:
+        if not opened:
             return []
         self.f.sleep(0.8)
-        return read_droplist(self.f)[0]
+        self.f.send("scroll 0.5 0.5 0")
+        self.f.sleep(1.0)
+        loot = []
+        for _ in range(3):
+            loot = parse_loot(self.f.send("itemsof droplist", timeout=12))
+            if loot:
+                break
+            self.f.sleep(1.0)
+        return loot
 
     def banner_name(self):
         """The event's name from the map's banner ("Scavengers of Time and Space" over "HARD"),
@@ -447,19 +460,46 @@ class MapScanner:
                 out.append((texts[0].strip(), node.group(1), opened, lock))
         return out
 
+    def _ensure_boss_tab(self):
+        els = self.f.elements()
+        tab = next((e for e in els if e["top"] and e["on"] and e["path"].endswith(ARCHIVE_TAB_END)), None)
+        if tab:
+            self.f.press(tab, "Boss Battle Quest")
+            self.f.sleep(0.4)
+
+    def _archive_banner_rows(self, els):
+        """[(node, banner_id, opened_btn, lock_btn)] from els without inspect()."""
+        out = []
+        for e in els:
+            m = re.search(r"/(Node_\d+)/banner/([^/(]+)\(Clone\)/bg$", e["path"])
+            if not m or not 0.15 < e["y"] < 0.93:
+                continue
+            node, bid = m.group(1), m.group(2)
+            mine = [x for x in els if f"/{node}/" in x["path"]]
+            opened = next((x for x in mine if x["on"] and x["path"].endswith("/btn_opened")), None)
+            lock = next((x for x in mine if x["on"] and x["path"].endswith("/btn_open")), None)
+            out.append((node, bid, opened, lock))
+        return out
+
     def archive_entries(self):
-        """[(name, locked)] of every Event Archives entry (scrolls the list, presses nothing).
-        Each row is seen on several scroll steps: the state seen most wins (see archive_rows)."""
+        """[(name_or_id, locked)] of every Event Archives entry (scrolls the list, presses nothing)."""
+        self._ensure_boss_tab()
         votes = {}
         lists = [e for e in self.f.elements() if e["top"] and e["on"] and "/viewport/list/" in e["path"]]
         if not lists:
             return []
         anchor = lists[0]
         for step in range(16):
-            self.f.send(f"scroll {anchor['x']:.4f} {anchor['y']:.4f} {1 - step / 15}")
-            self.f.sleep(0.6)
-            for name, _, opened, _ in self.archive_rows():
+            v = 1 - step / 15
+            self.f.send(f"scroll {anchor['x']:.4f} {anchor['y']:.4f} {v}")
+            self.f.sleep(0.15)
+            els = [e for e in self.f.elements() if e["top"] and "/viewport/list/" in e["path"]]
+            for _, bid, opened, _ in self._archive_banner_rows(els):
+                votes.setdefault(bid, []).append(not opened)
+                self.entry_at.setdefault(("archive_id", bid.lower()), v)
+            for name, _, opened, _ in self.archive_rows(els):
                 votes.setdefault(name, []).append(not opened)
+                self.entry_at.setdefault(("archive_name", norm_name(name)), v)
         return [(n, v.count(True) > v.count(False)) for n, v in votes.items()]
 
     def archive_name_by_id(self, event, nav):
@@ -556,14 +596,12 @@ class MapScanner:
             self.f.wait_for(lambda: any(e["top"] and "/viewport/list/" in e["path"]
                                         for e in self.f.elements()), 8)
             for tries in range(2):
-                # the route ends on the archive's Boss Battle Quest tab: it's pressed again
-                # only for the second look (the game was left on another tab)
-                entry = self.find_entry(event, names, tab=tries > 0)
+                entry = self.find_entry(event, names, tab=True)
                 if entry or self.locked:
                     break
             if entry:
                 break
-        if not entry and lists[-1] == "archive" and not self.locked:
+        if not entry and lists[-1] == "archive" and not self.locked and (self.free_unlock or not self.no_unlock_note):
             entry = self.archive_by_id(event, nav)
         if not entry:
             if self.locked:
@@ -591,33 +629,45 @@ class MapScanner:
         self.locked = None
         self.event = event if event and event != "?" else None
         els = self.f.elements()
-        archive = any(ARCHIVE in e["path"] for e in els if e["top"])
+        archive = any(ARCHIVE in e["path"] or "/Node_" in e["path"] for e in els if e["top"])
         if archive and tab:
-            tab = next((e for e in els if e["top"] and e["path"].endswith(ARCHIVE_TAB_END)), None)
-            if tab:
-                self.f.press(tab, "Boss Battle Quest")   # it may be on another tab
-                self.f.sleep(0.5)
+            self._ensure_boss_tab()
         wanted = {norm_name(n) for n in names if n}
         lists = [e for e in self.f.elements() if e["top"] and e["on"]
                  and "/viewport/list/" in e["path"]]
-        if not lists or (archive and not wanted):
+        if not lists or (archive and not wanted and not self.event):
             return None
         anchor = lists[0]
-        steps = 16 if archive else 11
-        for step in range(steps):
-            self.f.send(f"scroll {anchor['x']:.4f} {anchor['y']:.4f} {1 - step / (steps - 1)}")
-            self.f.sleep(0.25)
+        cache_key = ("archive", self.event or tuple(sorted(wanted))) if archive else ("list", event)
+        steps = 16 if archive else 8
+        positions = [1 - step / (steps - 1) for step in range(steps)]
+        cached = self.entry_at.get(cache_key)
+        if cached is None and archive:
+            if self.event and ("archive_id", self.event.lower()) in self.entry_at:
+                cached = self.entry_at[("archive_id", self.event.lower())]
+            else:
+                cached = next((self.entry_at[("archive_name", w)] for w in wanted
+                               if ("archive_name", w) in self.entry_at), None)
+        if cached is not None:
+            positions = [cached] + [v for v in positions if v != cached]
+        for v in positions:
+            self.f.send(f"scroll {anchor['x']:.4f} {anchor['y']:.4f} {v}")
+            self.f.sleep(0.2)
             els = [e for e in self.f.elements() if e["top"] and "/viewport/list/" in e["path"]]
             if archive:
                 hit = self.archive_entry(els, wanted)
                 if hit:
+                    self.entry_at[cache_key] = v
                     return hit
                 if self.locked:
+                    self.entry_at[cache_key] = v
                     return None
                 continue
             for e in els:
-                if e["on"] and 0.2 < e["y"] < 0.9 and event in self.f.inspect((e["x"], e["y"])):
+                if "/Node_" not in e["path"] and e["on"] and 0.2 < e["y"] < 0.9 and event in self.f.inspect((e["x"], e["y"])):
+                    self.entry_at[cache_key] = v
                     return e
+        self.entry_at.pop(cache_key, None)
         return None
 
     def opened_button(self, node):
@@ -690,11 +740,7 @@ class MapScanner:
                      f"spent today, {owned - 1:,} left)")
         else:
             self.log(f"Unlocked {name} with today's free unlock (24 hours)")
-
-        def opened():
-            if self.on_unlock:
-                self.on_unlock(paid)
-            return "unlocked"
+        opened = lambda: (self.on_unlock and self.on_unlock(paid), "unlocked")[1]  # noqa: E731
         # the game says it's open: its OK (a game notice) closes it
         for _ in range(10):
             self.f.sleep(1.0)
@@ -724,7 +770,11 @@ class MapScanner:
         gems, and the archive screen says 1+ are owned. What they said is logged when that can't
         be read: it's never guessed. (Needs the mod's "texts", TAC Auto Tap 1.3.3+.)"""
         def texts(name):
-            return str(ok_json(self.f.send(f"texts {name}(Clone)")) or "")
+            r = self.f.send(f"texts {name}(Clone)") or ""
+            try:
+                return str(json.loads(r[3:])) if r.startswith("ok ") else ""
+            except ValueError:
+                return ""
         if name in (self.spend.names() or ()):   # an unlock lasts 24 hours: never pay twice
             return None, f"one {ACCESS} was already spent on it today"
         if self.spend.left() <= 0:
@@ -743,8 +793,26 @@ class MapScanner:
         return owned, "" if owned else f"no {ACCESS} left"
 
     def archive_entry(self, els, wanted):
-        """An Event Archives entry in view whose name is wanted: its open button (Node_n/btn_opened),
+        """An Event Archives entry in view whose id or name is wanted: its open button (Node_n/btn_opened),
         or None (and self.locked = its name if it's there but locked: Node_n/btn_open)."""
+        if self.event:
+            for node, bid, btn, lock in self._archive_banner_rows(els):
+                if not same_event(bid.upper(), self.event.upper()):
+                    continue
+                texts = re.findall(r"text:(.*?)(?=, text:|\])", self.f.inspect((0.45, (btn or lock)["y"]))) if (btn or lock) else []
+                name = texts[0].strip() if texts else bid
+                if btn and btn["y"] < 0.97:
+                    return {**btn, "archive_name": name}
+                if lock:
+                    got = "locked"
+                    if (self.free_unlock or self.by_id) and lock["y"] < 0.97 and name not in self.unlock_tried:
+                        got = self.unlock_free(lock, name, node)
+                    if got == "unlocked":
+                        btn = self.f.wait_for(lambda: self.opened_button(node), 10)
+                        if btn:
+                            return {**btn, "archive_name": name}
+                    self.locked = name
+                    return None
         for info in els:
             # the last entry's row sits low even with the list at its end
             if not info["path"].endswith("/btn_information") or not 0.15 < info["y"] < 0.93:

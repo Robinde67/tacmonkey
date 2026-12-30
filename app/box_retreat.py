@@ -52,12 +52,6 @@ def mod_ready(pong):
     return battle.mod_ready(pong)
 
 
-def plain(name):
-    """An item's name as the event scan and the results screen have it: the game's own can hold a
-    tag and non-breaking spaces ("Ais Wallenstein Soul Shard <br>")."""
-    return " ".join(re.sub(r"<[^>]*>", " ", str(name or "")).split())
-
-
 def parse_battle(reply):
     """(battle id, {unit: shards}) from the mod's "drops" reply, or None while no battle's units
     are there yet. Shards of an unreadable reply are {}."""
@@ -71,7 +65,7 @@ def parse_battle(reply):
         out = {}
         for u in units:
             for i in u.get("items") or []:
-                m = SHARD_RE.match(plain(i.get("name")))
+                m = SHARD_RE.match(i.get("name") or "")
                 if m:
                     out[m.group(1)] = out.get(m.group(1), 0) + int(i.get("num") or 1)
         return btlid, out
@@ -214,7 +208,7 @@ class RetreatMixin:
             if ok:
                 self.sleep(SETTLE)     # pressed at once it doesn't take
                 self.press(ok, "the stage's OK")
-                self.gone(ok, 4)
+                self.wait_for(lambda: any("PartyEditor2" in e["path"] and e["path"].endswith("/go") for e in self.elements(usable=True)) or not self.on_top(STAGE_OK_END, STAGE_WINDOW), 4)
             elif not self.dismiss_popup():
                 self.sleep(0.5)
         raise Moved(f"{name}: its window didn't come back after the retreat - opening the stage again")
