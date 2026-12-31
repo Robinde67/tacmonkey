@@ -936,7 +936,6 @@ class DailyFarm(VcrFarm):
                                LEAVE_TEXTS and not e["path"].endswith(RETRY_END)), None)
             if btn:
                 self.press(btn, "leave the result")
-                self.sleep(2.5)
             else:
                 self.tap(EMPTY)
             if self.wait_for(lambda: self.state()[0] not in ("result", "missions", "expskip",
@@ -946,6 +945,7 @@ class DailyFarm(VcrFarm):
         # whatever came up (the stage list, a popup, home): open_stage finds its way from there
         self.wait_for(lambda: self.on_stage_list() or self.on_chapter_list()
                       or self.navigator.where() is not None, 8)
+        self.sleep(0.5)
 
     # ---------- the whole run ----------
     def read_all(self):
