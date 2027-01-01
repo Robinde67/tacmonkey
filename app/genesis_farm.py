@@ -516,22 +516,26 @@ class GenesisFarm(ModClient):
         """Record any Genesis stages already at used >= limit in self.counter from 'chapters'."""
         if not chs or self.counter is None:
             return
+        by_ch = {}
+        for d in load_data(self.mode).values():
+            for st in d.get("stages") or ():
+                by_ch[(st["chapter_iname"].upper(), int(st["hard"]))] = st
+        want_tag = "HA" if self.mode == "hard" else "EX"
         for ch in chs:
-            for q in ch.get("quests") or ():
+            ciname = (ch.get("id") or "").upper()
+            qs = [q for q in (ch.get("quests") or ())
+                  if re.match(rf"^QE_EV_GENESIS_{want_tag}_\d+$", q.get("id") or "")]
+            for hard_idx, q in enumerate(qs, 1):
                 lim, used = q.get("limit") or 0, q.get("used") or 0
-                if lim <= 0 or used < lim:
+                st = by_ch.get((ciname, hard_idx))
+                if not st or lim <= 0:
                     continue
-                qid = q.get("id") or ""
-                m = re.match(r"^QE_EV_GENESIS_(HA|EX)_(\d{2})(\d{2})$", qid)
-                if not m:
-                    continue
-                kind, ch_num, idx = m.group(1), int(m.group(2)), int(m.group(3))
-                # Hard stages 1-5 are part 1, 6-10 are part 2, 11-15 are part 3
-                part = (idx - 1) // 5 + 1
-                sub = (idx - 1) % 5 + 1
-                stage = f"{ch_num}-{sub}" if part == 1 else f"{ch_num}-{part}-{sub}"
-                key = f"genesis|{'' if kind == 'HA' else 'EX '}{stage}"
-                self.counter.note(key, used, lim)
+                key = self.day_key(st)
+                if used >= lim:
+                    self.counter.note(key, used, lim)
+                elif key in self.counter.done:
+                    self.counter.done.pop(key, None)
+                    self.counter.save()
 
     def open_chapter(self, iname):
         self.go_genesis()
@@ -1278,24 +1282,26 @@ class GenesisFarm(ModClient):
             self.stage_units = shared_owners(data)
         self.check_retreat()
         name = "Genesis farm" if self.mode == "hard" else "Ex Genesis farm"
-        if self.counter is not None:   # straight to the stages left today
-            done = [s for s in order if self.counter.finished(self.day_key(s), SKIPS if self.mode == "hard" else 1)]
-            if done:
-                order = [s for s in order if s not in done]
-                left_chs = {s["chapter"] for s in order}
-                done_chs = list(dict.fromkeys(
-                    f"ch{s['chapter']} {s['chapter_name']}" for s in done if s["chapter"] not in left_chs))
-                if done_chs:
-                    self.say("Skipped:\n" + "\n".join(f"  {c} - done" for c in done_chs), "muted")
-                else:
-                    self.log(f"{name}: {len(done)} stage{'s' if len(done) != 1 else ''} already "
-                             f"done today - {', '.join(s['stage'] for s in done)}")
         self.log(f"{name}{' (playing on auto)' if self.autoplay else ''}: {', '.join(units) or 'your own stages'} -> "
                  f"{len(order)} {self.label} stages"
                  f"{' (solo stages only)' if solo and self.mode == 'hard' else ''}: "
                  f"{', '.join(s['stage'] for s in order)}")
 
         def farm():
+            nonlocal order
+            if self.counter is not None:
+                self.go_genesis()
+                chs = self.chapters()
+                if chs:
+                    self.sync_genesis_chapters(chs)
+                done = [s for s in order if self.counter.finished(self.day_key(s), SKIPS if self.mode == "hard" else 1)]
+                if done:
+                    order = [s for s in order if s not in done]
+                    left_chs = {s["chapter"] for s in order}
+                    done_chs = list(dict.fromkeys(
+                        f"ch{s['chapter']} {s['chapter_name']}" for s in done if s["chapter"] not in left_chs))
+                    if done_chs:
+                        self.say("Skipped:\n" + "\n".join(f"  {c} - done" for c in done_chs), "muted")
             chapter = None
             for st in order:
                 if self.wait_if_paused():

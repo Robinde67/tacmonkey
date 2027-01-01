@@ -1198,7 +1198,7 @@ class Api(EditorMixin, DevMixin):
                 "can": {"find": press, "id": bool(s.get("rowid")),
                         "spot": press and not s.get("answer") and not s.get("spends"),
                         "pick": plain and bool(s.get("row") or s.get("list")),
-                        "repeat": plain}}
+                        "repeat": plain, "retreat": chores.is_go_step(s)}}
 
     def _rec_view(self):
         if not self._rec:

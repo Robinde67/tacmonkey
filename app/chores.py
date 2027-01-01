@@ -1380,6 +1380,14 @@ def play(chore, client, ask=None, interrupts=None, recorder=None, on_fail=None):
 
             def wrapped_act(r, m, _act=orig_act, _want=want_items):
                 _act(r, m)
+                # wait for the party/stage screen to close and the battle to start first
+                leave_end = r.now() + 10.0
+                while r.now() < leave_end and not client.stop.is_set():
+                    els = client.elements(usable=False)
+                    if not any("PartyEditor" in e["path"] or "QuestConfirm" in e["path"] for e in els):
+                        break
+                    r.sleep(0.25)
+                r.sleep(0.6)
                 end = r.now() + 30.0
                 while r.now() < end and not client.stop.is_set():
                     if retreater.check(_want):
