@@ -494,9 +494,9 @@ function boxList(d, open) {
       `<div class="tm">${e.chapters ? `<button class="chfold" data-act="bgen" aria-expanded="${!folded}" aria-label="Chapters" title="${folded ? "Show" : "Fold"} the chapters">${ICO.down}</button>` : ""}${news ? '<span class="newc">New</span>' : !run ? "" : `<span class="stack ${e.todo ? "" : "ok"}">${e.todo ? e.todo + " left" : "Done"}</span>`}` +
       `<button class="ck" role="checkbox" aria-checked="${e.on}" data-act="bev" data-k="${esc(e.eid)}" aria-label="Farm ${esc(e.name)}" title="${e.on ? "Leave it out of the run" : "Farm it"}" ${lock}></button></div></div>`;
     if (e.chapters && !folded) one += mine.map(c => `<div class="row click chap ${c.farmed ? "" : "skip"} ${open === c.eid ? "sel" : ""}" role="button" tabindex="0" data-act="bopen" data-k="${esc(c.eid)}" title="${esc(c.name)}"><span class="pos"></span>` +
-      `<div style="min-width:0"><div class="t">${esc(chShort(c))}</div><div class="d">${esc(c.new ? "not set up yet" : c.want.length ? wantText(c) + (wayText(c) ? " · " + wayText(c) : "") : c.picked ? `${plural(c.picked, "stage")} you picked` : "no unit wanted")}</div></div>` +
+      `<div style="min-width:0"><div class="t">${esc(chShort(c))}</div><div class="d">${esc(c.on ? "All stages" + (wayText(c) ? " · " + wayText(c) : "") : c.new ? "not set up yet" : c.want.length ? wantText(c) + (wayText(c) ? " · " + wayText(c) : "") : c.picked ? `${plural(c.picked, "stage")} you picked` : "no unit wanted")}</div></div>` +
       `<div class="tm">${c.new ? '<span class="newc">New</span>' : !c.farmed ? "" : `<span class="stack ${c.todo ? "" : "ok"}">${c.todo ? c.todo + " left" : "Done"}</span>`}` +
-      `<button class="ck" role="checkbox" aria-checked="${c.on}" data-act="bev" data-k="${esc(c.eid)}" aria-label="Farm ${esc(c.name)}" title="${c.on ? "Leave it out of the run" : "Farm it"}" ${lock}></button></div></div>`).join("");
+      `<button class="ck" role="checkbox" aria-checked="${c.on}" data-act="bev" data-k="${esc(c.eid)}" aria-label="Farm all stages of ${esc(c.name)}" title="${c.on ? "Stop farming all stages" : "Farm all stages"}" ${lock}></button></div></div>`).join("");
     if (e.hidden && !q) hid += one; else out += one;
   }
   if (nh && !q) out += `<button class="fold" data-act="bhid" aria-expanded="${!!S.boxHid}">${ICO.down} Hidden events (${nh}), not farmed</button>` + (S.boxHid ? hid : "");
@@ -557,18 +557,20 @@ function evHead(d, e, note, set = "") {
     `<button data-act="bmore" aria-label="More for this event" title="More" ${lock}>${ICO.more}</button></span></div>${note ? `<p>${esc(note)}</p>` : ""}${set ? `<div class="set">${set}</div>` : ""}</header>`;
 }
 
-const unitTile = (u, off) => `<div class="w ${u.on ? "" : "off"}" role="checkbox" tabindex="0" aria-checked="${u.on}" aria-label="${esc(u.unit)}" aria-disabled="${busy()}" data-act="bwant" data-k="${esc(u.unit)}" ${off}>${boxPic(u.pic)}<b title="${esc(u.unit)}">${esc(u.unit)}</b>`;
+const unitTile = (u, off, solo = false) => solo
+  ? `<div class="w ${(u.lit ?? u.on) ? "" : "off"}" aria-label="${esc(u.unit)}" ${off}>${boxPic(u.pic)}<b title="${esc(u.unit)}">${esc(u.unit)}</b>`
+  : `<div class="w ${(u.lit ?? u.on) ? "" : "off"}" role="checkbox" tabindex="0" aria-checked="${u.on}" aria-label="${esc(u.unit)}" aria-disabled="${busy()}" data-act="bwant" data-k="${esc(u.unit)}" ${off}>${boxPic(u.pic)}<b title="${esc(u.unit)}">${esc(u.unit)}</b>`;
 const wayNames = w => w.length > 2 ? "a wanted unit" : orList(w);
 
 /* Genesis Hard: every chapter on one page, simply; a chapter's name opens its own page */
 function genesisPanel(d, e) {
-  const lock = busy() ? "disabled" : "", none = !e.chapters.some(c => c.on);
-  const note = none ? "Tick the units you want from its chapters." : e.hidden ? "Hidden, so it isn't farmed." : e.on ? "" : "Switched off: the chapters keep their ticks.";
+  const lock = busy() ? "disabled" : "", none = !e.chapters.some(c => c.active);
+  const note = none ? "Tick a chapter to farm all its stages, or tick the units you want." : e.hidden ? "Hidden, so it isn't farmed." : e.on ? "" : "Switched off: the chapters keep their ticks.";
   return `<article class="ev">` + evHead(d, e, note, `<span class="fld">Team on auto ${teamSel(d, e.party, "Same as all: " + d.party)}${teamBtn("sm")}</span>`) +
     `<section class="gchs">` + e.chapters.map(c => { const shared = c.stages.some(isShared);
-      return `<div class="ch" data-ch="${esc(c.eid)}"><button class="ck" role="checkbox" aria-checked="${c.on}" data-act="bev" data-k="${esc(c.eid)}" aria-label="Farm ${esc(c.name)}" ${lock}></button>` +
+      return `<div class="ch" data-ch="${esc(c.eid)}"><button class="ck" role="checkbox" aria-checked="${c.on}" data-act="bev" data-k="${esc(c.eid)}" aria-label="Farm all stages of ${esc(c.name)}" title="${c.on ? "Stop farming all stages" : "Farm all stages"}" ${lock}></button>` +
         `<div class="cn"><button class="lnk" data-act="bopen" data-k="${esc(c.eid)}" title="Open this chapter: its stages one by one">${esc(chShort(c))}</button>${c.new ? '<span class="newc">New</span>' : ""}<small>${esc(c.name.slice(chShort(c).length + 2))}</small></div>` +
-        `<div class="cu">${c.units.map(u => unitTile(u, `data-ev="${esc(c.eid)}"`) + `<span class="ck"></span></div>`).join("")}${shared ? `<select class="inp" data-in="bchway" data-k="${esc(c.eid)}" aria-label="Shared stages of ${esc(chShort(c))}" title="Stages that also drop units you don't want" ${lock}>${[["farm", "Shared: farm them"], ["leave", "Shared: leave out"], ["retreat", "Shared: retreat"]].map(([k, t]) => `<option value="${k}" ${k === c.way ? "selected" : ""}>${t}</option>`).join("")}</select>` : ""}</div>` +
+        `<div class="cu">${c.units.map(u => unitTile(u, `data-ev="${esc(c.eid)}"`, u.solo) + (u.solo ? "" : `<span class="ck"></span>`) + `</div>`).join("")}${shared ? `<select class="inp" data-in="bchway" data-k="${esc(c.eid)}" aria-label="Shared stages of ${esc(chShort(c))}" title="Stages that also drop units you don't want" ${lock}>${[["farm", "Shared: farm them"], ["leave", "Shared: leave out"], ["retreat", "Shared: retreat"]].map(([k, t]) => `<option value="${k}" ${k === c.way ? "selected" : ""}>${t}</option>`).join("")}</select>` : ""}</div>` +
         `<span class="cl ${c.farmed && !c.todo ? "ok" : ""}">${!c.farmed ? "" : c.todo ? c.todo + " left" : "Done"}</span></div>`; }).join("") + `</section></article>`;
 }
 
@@ -576,9 +578,9 @@ function eventPanel(d, e) {
   const G = e.chapter, lock = busy() ? "disabled" : "", w = e.want, note = boxNote(e);
   let h = `<article class="ev">` + (G ? `<header class="evh"><button class="lnk mut" data-act="bopen" data-k="genesis">‹ All chapters</button><div class="nm"><h1>${esc(e.name)}</h1></div>${note ? `<p>${esc(note)}</p>` : ""}</header>` : evHead(d, e, note));
   // the units
-  h += `<section><header><h2>Wanted from this ${G ? "chapter" : "event"}</h2><span class="lks">${w.length === e.units.length ? "" : `<button class="lnk mut" data-act="bwantall" data-v="1" ${lock}>Tick all</button>`}${w.length ? `<button class="lnk mut" data-act="bwantall" data-v="" ${lock}>Clear</button>` : ""}</span></header><div class="want">` +
-    e.units.map(u => unitTile(u, "") +
-      `<small>${u.main ? "Main · " : ""}${esc(u.where || plural(u.stages, "stage"))}</small><span class="ck"></span>` +
+  h += `<section><header><h2>Wanted from this ${G ? "chapter" : "event"}</h2>${G && e.units.length <= 1 ? "" : `<span class="lks">${w.length === e.units.length ? "" : `<button class="lnk mut" data-act="bwantall" data-v="1" ${lock}>Tick all</button>`}${w.length ? `<button class="lnk mut" data-act="bwantall" data-v="" ${lock}>Clear</button>` : ""}</span>`}</header><div class="want">` +
+    e.units.map(u => unitTile(u, "", G && u.solo) +
+      `<small>${u.main ? "Main · " : ""}${esc(u.where || plural(u.stages, "stage"))}</small>` + (G && u.solo ? "" : `<span class="ck"></span>`) +
       (u.on && u.events > 1 ? `<button class="lnk mut ev" data-act="bevery" data-k="${esc(u.unit)}" data-v="${u.wanted_in < u.events ? 1 : ""}" ${lock}>${u.wanted_in < u.events ? "Tick" : "Untick"} in all ${plural(u.events, u.word)}</button>` : "") + `</div>`).join("") +
     (e.ex_stages ? `<div class="w ${e.ex ? "" : "off"}" role="checkbox" tabindex="0" aria-checked="${e.ex}" aria-label="EX stages" aria-disabled="${busy()}" data-act="bex">${boxPic("", "EX")}<b>EX stages</b><small>${plural(e.ex_stages, "stage")}</small><span class="ck"></span></div>` : "") +
     (e.units.length || e.ex_stages ? "" : '<div class="empty">No soul shards drop here.</div>') + `</div></section>`;
@@ -616,7 +618,7 @@ Object.assign(ACT, {
   bgen: () => { S.boxGen = !S.boxGen; draw(); },
   bopt: () => { S.boxOpt = !S.boxOpt; draw(); $("#bopts")?.classList.add("in"); },
   bev: async (a, k, d) => { const e = boxAll(d).find(e => e.eid === k);
-    if (!e.on && !e.picked) { S.ren = null; S.boxEv = k; draw(); return toast("Tick the units you want first"); }
+    if (!e.on && !e.picked && !/^gen\d/.test(k)) { S.ren = null; S.boxEv = k; draw(); return toast("Tick the units you want first"); }
     await boxDo("box_event", k, !e.on); },
   bwant: (a, k) => busy() || boxDo("box_want", a.dataset.ev || curEv().eid, k, a.getAttribute("aria-checked") !== "true"),
   bex: a => busy() || boxDo("box_ex", curEv().eid, a.getAttribute("aria-checked") !== "true"),
