@@ -244,7 +244,7 @@ def pick_spot():
     cv2.destroyAllWindows()
     if w == 0 or h == 0:
         return None
-    return (x + w / 2) / frame.shape[1], (y + h / 2) / frame.shape[0]
+    return (x + w / 2) / view.shape[1], (y + h / 2) / view.shape[0]
 
 
 def tap_point(button, hit, size, spots):

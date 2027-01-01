@@ -383,7 +383,7 @@ class DailyFarm(VcrFarm):
             self.scanner.scroll_list(QUEST_LIST, 1 - step / 10)
         return None
 
-    def open_stage(self, spec):
+    def open_stage(self, spec, allow_done=False):
         """Open the stage's chapter from wherever the game is: its stage row. A stage of the
         banner already open (the one before it in a group) is found right there."""
         if self.open_banner == spec["id"] and self.on_stage_list():
@@ -404,8 +404,10 @@ class DailyFarm(VcrFarm):
                 self.scanner.back_to_event_list()
             if kind:
                 self.go_list(kind)
-            if self.on_chapter_list():
-                hit = self.chapter_counts().get((spec["id"], norm(spec["title"])))
+            if not allow_done and self.on_chapter_list():
+                cc = self.chapter_counts()
+                t, s = norm(spec["title"]), norm(spec.get("sub") or "")
+                hit = cc.get((spec["id"], t, s)) or (cc.get((spec["id"], t, "")) if not s else None)
                 if hit and hit[0] >= hit[1]:
                     used, limit = hit
                     self.runlog.note(spec["key"], used, limit, True)
@@ -644,7 +646,7 @@ class DailyFarm(VcrFarm):
                 self.status(f"Daily: reading {dict(daily_model.LISTS)[kind]}")
                 self.go_list(kind)
                 chs = self.scanner.chapters()
-                if chs and any(ch.get("row") or ch.get("id") for ch in chs):
+                if chs and any(ch.get("quests") for ch in chs):
                     for order, ch in enumerate(chs):
                         cid = ch.get("row") or ch.get("id")
                         if not cid or (only and cid != only[0]):
@@ -704,7 +706,7 @@ class DailyFarm(VcrFarm):
 
     # ---------- one stage ----------
     def chapter_counts(self):
-        """{(row_or_id, title_or_name): (used, limit)} from 'chapters' when on_chapter_list()."""
+        """{(row_or_id, norm_title, norm_sub): (used, limit)} from 'chapters'."""
         if not self.on_chapter_list():
             return {}
         out = {}
@@ -715,10 +717,12 @@ class DailyFarm(VcrFarm):
                 used = q.get("used") or 0
                 if lim <= 0:
                     continue
+                t, s = norm(q.get("title") or ""), norm(q.get("name") or "")
                 for k in keys:
-                    for label in (q.get("title"), q.get("name")):
-                        if label:
-                            out[(k, norm(label))] = (used, lim)
+                    if t:
+                        out[(k, t, s)] = (used, lim)
+                        if not s or s == t:
+                            out[(k, t, "")] = (used, lim)
         return out
 
     def stage(self, spec):
@@ -1183,9 +1187,9 @@ class DailyFarm(VcrFarm):
         attempts left doesn't open at all (Orc Disaster): the stage before it, then."""
         for spec in getattr(self, "party_stages", [])[::-1] or [self.rows[-1]]:
             try:
-                row = self.open_stage(spec)
+                row = self.open_stage(spec, allow_done=True)
                 break
-            except StageDone:
+            except (StageDone, RuntimeError):
                 continue
         else:
             self.log(f"  (no stage left to put the party back to {self.first_party} on)")
