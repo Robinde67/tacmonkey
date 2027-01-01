@@ -33,8 +33,8 @@ def _numpy():
 
 cv2 = _Lazy(_cv2)
 np = _Lazy(_numpy)
-VERSION = "3.2.0"     # TACMonkey release (the setup and the window show it)
-MOD_VERSION = "1.3.6"  # TAC Auto Tap version shipped with this release (release/build.py checks it)
+VERSION = "3.2.1"     # TACMonkey release (the setup and the window show it)
+MOD_VERSION = "1.3.7"  # TAC Auto Tap version shipped with this release (release/build.py checks it)
 WINDOW_TITLE = "The Alchemist Code"
 # where releases and live data come from: the repo's address now, then the one before it moved
 REPOS = ("atlasone514-beep/tacmonkey", "MohammedEmad638/tacmonkey")

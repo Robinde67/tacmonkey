@@ -30,6 +30,9 @@ SHOP = ("HomeBG/HomeBGUI/CanvasBoundsPanel/shop/normalshop|"
 ROUTES = {
     "title": {"marker": "SRPG_TITLE", "open": None, "back": None,
               "forward": "SRPG_TITLE/2D/CanvasBoundsPanel/UI/Play", "parent": "home"},
+    "quests: event": {"marker": "QuestList/event",
+                      "open": [QUEST, "QuestList/default/button2/image"],
+                      "back": "ModalCanvas/TownQuestList(Clone)/CanvasBoundsPanel/window/QuestList/event/back|ModalCanvas/TownQuestList(Clone)/CanvasBoundsPanel/window/close"},
     "event list": {"marker": "EventQuestSelector/CanvasBoundsPanel/ChapterList/Bottom/back",
                    "open": [QUEST, "QuestList/default/button2/image",
                             "QuestList/event/button2/image"],

@@ -1619,8 +1619,21 @@ class Api(EditorMixin, DevMixin):
                 r.log("Still open, so farmed first: " + ", ".join(box.name(e) for e in first), "info")
         if play or retreat:
             r.log("Playing on auto: " + self._box.party_text(), "info")
+        skipped_lines, runnable = [], []
+        for job in jobs:
+            kind, eid, units, title, who, keys, wait_for, unlock = job
+            if kind == "box":
+                ev = live.get("events", {}).get(eid, {})
+                why = "" if "EX stages" in who or eid in (self._s.get("box_own") or {}) \
+                    else box_farm.unlock_reason(ev, units)
+                if live_data.event_kind(ev) == "archive" and not opens.is_open(eid) and (not unlock or why):
+                    skipped_lines.append(f"  {title} - locked")
+                    continue
+            runnable.append(job)
+        if skipped_lines:
+            r.log("Skipped:\n" + "\n".join(skipped_lines), "muted")
         mini = 0
-        for kind, eid, units, title, who, keys, wait_for, unlock in jobs:
+        for kind, eid, units, title, who, keys, wait_for, unlock in runnable:
             if r.stop.is_set():
                 return "Stopped."
             wait_for = wait_for if retreat else None

@@ -512,8 +512,46 @@ class GenesisFarm(ModClient):
         m = re.search(r"mIname=([^,>]+)", self.inspect((LIST_X, y)))
         return m.group(1) if m else None
 
+    def sync_genesis_chapters(self, chs):
+        """Record any Genesis stages already at used >= limit in self.counter from 'chapters'."""
+        if not chs or self.counter is None:
+            return
+        for ch in chs:
+            for q in ch.get("quests") or ():
+                lim, used = q.get("limit") or 0, q.get("used") or 0
+                if lim <= 0 or used < lim:
+                    continue
+                qid = q.get("id") or ""
+                m = re.match(r"^QE_EV_GENESIS_(HA|EX)_(\d{2})(\d{2})$", qid)
+                if not m:
+                    continue
+                kind, ch_num, idx = m.group(1), int(m.group(2)), int(m.group(3))
+                # Hard stages 1-5 are part 1, 6-10 are part 2, 11-15 are part 3
+                part = (idx - 1) // 5 + 1
+                sub = (idx - 1) % 5 + 1
+                stage = f"{ch_num}-{sub}" if part == 1 else f"{ch_num}-{part}-{sub}"
+                key = f"genesis|{'' if kind == 'HA' else 'EX '}{stage}"
+                self.counter.note(key, used, lim)
+
     def open_chapter(self, iname):
         self.go_genesis()
+        chs = self.chapters()
+        if chs:
+            self.sync_genesis_chapters(chs)
+            hit = next((ch for ch in chs if (ch.get("id") or "").upper() == iname.upper()), None)
+            if hit is not None:
+                v = round(max(0.0, min(1.0, 1.0 - int(hit.get("i", 0)) / max(1, len(chs) - 1))), 4)
+                self.send(f"scroll {LIST_X} {SLOTS[1]} {v}")
+                self.sleep(0.25)
+                for y in SLOTS:
+                    if self.chapter_in_slot(y) == iname:
+                        self.tap((LIST_X, y))
+                        if not self.wait_for(lambda: "GenesisQuestEventTop" in self.probe(QUEST_BTN), 15):
+                            raise RuntimeError(f"{iname}: chapter page didn't open")
+                        import map_scan
+                        if not map_scan.MapScanner(self).open_map():
+                            raise RuntimeError(f"{iname}: quest map didn't open")
+                        return self.set_mode()
         self.send(f"scroll {LIST_X} {SLOTS[1]} 1")
         self.sleep(0.2)
         for _ in range(9):
@@ -1241,12 +1279,17 @@ class GenesisFarm(ModClient):
         self.check_retreat()
         name = "Genesis farm" if self.mode == "hard" else "Ex Genesis farm"
         if self.counter is not None:   # straight to the stages left today
-            done = [s for s in order if self.counter.finished(self.day_key(s), SKIPS)]
+            done = [s for s in order if self.counter.finished(self.day_key(s), SKIPS if self.mode == "hard" else 1)]
             if done:
-                self.log(f"{name}: {len(done)} stage{'s' if len(done) != 1 else ''} already "
-                         f"done today - "
-                         f"{', '.join(s['stage'] for s in done)}")
                 order = [s for s in order if s not in done]
+                left_chs = {s["chapter"] for s in order}
+                done_chs = list(dict.fromkeys(
+                    f"ch{s['chapter']} {s['chapter_name']}" for s in done if s["chapter"] not in left_chs))
+                if done_chs:
+                    self.say("Skipped:\n" + "\n".join(f"  {c} - done" for c in done_chs), "muted")
+                else:
+                    self.log(f"{name}: {len(done)} stage{'s' if len(done) != 1 else ''} already "
+                             f"done today - {', '.join(s['stage'] for s in done)}")
         self.log(f"{name}{' (playing on auto)' if self.autoplay else ''}: {', '.join(units) or 'your own stages'} -> "
                  f"{len(order)} {self.label} stages"
                  f"{' (solo stages only)' if solo and self.mode == 'hard' else ''}: "
@@ -1263,10 +1306,20 @@ class GenesisFarm(ModClient):
                             chapter = None
                         self.source = f"Genesis · {st['chapter_name']}"   # titled by the page
                         self.stage_from, self.playing = time.time(), False
+                        if self.counter is not None and self.counter.finished(self.day_key(st), SKIPS if self.mode == "hard" else 1):
+                            break
                         if st["chapter"] != chapter:
                             chapter = None
                             self.log(f"ch{st['chapter']} {st['chapter_name']}")
                             self.open_chapter(st["chapter_iname"])
+                            if self.counter is not None and self.counter.finished(self.day_key(st), SKIPS if self.mode == "hard" else 1):
+                                done_now = list(dict.fromkeys(
+                                    f"ch{s['chapter']} {s['chapter_name']}" for s in order
+                                    if self.counter.finished(self.day_key(s), SKIPS if self.mode == "hard" else 1)))
+                                if done_now:
+                                    self.say("Skipped:\n" + "\n".join(f"  {c} - done" for c in done_now), "muted")
+                                self.go_genesis()
+                                break
                             chapter = st["chapter"]
                         self.farm_stage(st)
                         break

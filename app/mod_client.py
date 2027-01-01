@@ -82,6 +82,11 @@ class ModClient:
 
     def inspect(self, p):
         return self.send(f"inspect {p[0]:.4f} {p[1]:.4f}", timeout=10)
+    
+    def chapters(self):
+        """All chapters/archives in memory via 'chapters' (TAC Auto Tap 1.3.7+), or None."""
+        data = ok_json(self.send("chapters", timeout=10))
+        return data if isinstance(data, list) else None
 
     def elements(self, usable=False):
         """The mod's list of pressable things on screen (entries checked: path, x, y; text, top

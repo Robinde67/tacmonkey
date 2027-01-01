@@ -494,8 +494,13 @@ class MapScanner:
         return [(n, v.count(True) > v.count(False)) for n, v in votes.items()]
 
     def archive_name_by_id(self, event, nav):
-        """With the Event Archives open: the name of the unlocked entry whose map is this event
-        (opens each one's map and comes back - nothing is spent), or None."""
+        """With the Event Archives open: the name of the entry whose map is this event. Uses
+        'chapters' in memory first (0 map opens); falls back to opening unlocked maps."""
+        chs = self.f.chapters()
+        if chs:
+            for ch in chs:
+                if same_event(ch.get("id"), event) and ch.get("name"):
+                    return ch["name"]
         for name, locked in self.archive_entries():
             if locked:
                 continue
@@ -633,6 +638,20 @@ class MapScanner:
         steps = 16 if archive else 8
         positions = [1 - step / (steps - 1) for step in range(steps)]
         cached = self.entry_at.get(cache_key)
+        if cached is None:
+            chs = self.f.chapters()
+            if chs:
+                n = max(1, len(chs) - 1)
+                for ch in chs:
+                    cid = ch.get("id") or ""
+                    cname = norm_name(ch.get("name") or "")
+                    v_est = round(max(0.0, min(1.0, 1.0 - int(ch.get("i", 0)) / n)), 4)
+                    if self.event and (cid.lower() == self.event.lower() or same_event(cid, self.event)):
+                        cached = v_est
+                        break
+                    if wanted and (cname in wanted or longer_name(cname, wanted)):
+                        cached = v_est
+                        break
         if cached is None and archive:
             if self.event and ("archive_id", self.event.lower()) in self.entry_at:
                 cached = self.entry_at[("archive_id", self.event.lower())]

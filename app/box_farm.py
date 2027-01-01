@@ -426,11 +426,19 @@ class BoxFarm(genesis_farm.GenesisFarm):
 
     def read_archive(self):
         """The Event Archives' Boss Battle Quest list, read once at the start of a run: which of
-        these events are open, also those the player unlocked. Nothing is pressed in it."""
+        these events are open, and their daily attempt counts. Nothing is pressed in it."""
         self.log("Reading the Event Archives: which events are still open")
         self.navigator.go("archive")   # ends on its Boss Battle Quest tab
         self.wait_for(lambda: any(e["top"] and "/viewport/list/" in e["path"] for e in self.elements()), 8)
-        states = archive_states(self.data, self.mapper.archive_entries())
+        chs = self.chapters()
+        if chs:
+            entries = [(ch["name"], not ch.get("open", True)) for ch in chs if ch.get("name")]
+            for eid, ev in self.data.get("events", {}).items():
+                if live_data.event_kind(ev) == "archive":
+                    self.sync_box_chapters(eid, chs)
+        else:
+            entries = self.mapper.archive_entries()
+        states = archive_states(self.data, entries)
         for eid, is_open in states.items():
             self.opens.seen(eid, is_open)
         self.opens.save()
@@ -438,11 +446,28 @@ class BoxFarm(genesis_farm.GenesisFarm):
         self.log(f"  open now: {', '.join(names) or 'none'}")
 
     # ---------- finding the quest ----------
+    def sync_box_chapters(self, eid, chs=None):
+        """Sync daily used/limit from 'chapters' into self.counter for event eid."""
+        ev = self.data.get("events", {}).get(eid)
+        if not ev:
+            return
+        chs = chs if chs is not None else self.chapters()
+        if not chs:
+            return
+        by_qid = {q.get("id"): q for ch in chs for q in (ch.get("quests") or ()) if q.get("id")}
+        by_title = {(ch.get("row") or ch.get("id"), q.get("title")): q
+                    for ch in chs for q in (ch.get("quests") or ()) if q.get("title")}
+        for q in ev.get("quests", []):
+            hit = (q.get("iname") and by_qid.get(q["iname"])) or by_title.get((eid, q["title"]))
+            if hit and (hit.get("limit") or 0) > 0:
+                self.counter.note(quest_key(eid, q), hit.get("used") or 0, hit["limit"])
+
     def open_quest_list(self, eid, tab):
         if self.here == (eid, tab) and self.nav.on_quest_list():
             return
         self.here = None
         self.go_event_list()
+        self.sync_box_chapters(eid)
         self.nav.open_event(eid)
         if tab:
             self.switch_tab(tab)
@@ -511,6 +536,9 @@ class BoxFarm(genesis_farm.GenesisFarm):
         key = quest_key(eid, q)
         name = q["title"] + (f" ({q['tab']})" if q.get("tab") else "")
         self.open_quest_list(eid, q.get("tab"))
+        if self.counter.finished(key, q.get("max") or 1):
+            self.log(f"  {name}: already done today - skipped")
+            return
         row, info = self.find_row(q["title"])
         if not row:
             raise RuntimeError(f"{name}: not in the event's quest list")
@@ -563,7 +591,11 @@ class BoxFarm(genesis_farm.GenesisFarm):
                 [n for n in (ev.get("archive_name"), archive_names().get(chapter)) if n]
             ms.on_unlock = lambda paid: self.opens.unlocked(eid, paid)
             ms.open_event(chapter, ev.get("list") or "event list", self.navigator, names)
+            self.sync_box_chapters(eid)
             self.opens.entered(eid, bool(ms.found_name))
+            if self.counter.finished(key, q.get("max") or 1):
+                self.log(f"  {name}: already done today - skipped")
+                return
             if ms.found_name and map_scan.norm_name(ms.found_name) not in \
                     {map_scan.norm_name(n) for n in names}:
                 remember_archive_name(chapter, ms.found_name)
@@ -638,6 +670,15 @@ class BoxFarm(genesis_farm.GenesisFarm):
                      f"also drop{'s' * (len(out) == 1)} units you haven't ticked: {names(out)}")
         self.check_retreat()
         off = {}   # events that can't be opened this run (ended / locked): their quests skipped
+        skipped_events = []
+        for eid in dict.fromkeys(e for e, _ in todo):
+            ev = self.data.get("events", {}).get(eid, {})
+            why = "" if eid in ex or eid in own else unlock_reason(ev, units)
+            if live_data.event_kind(ev) == "archive" and not self.opens.is_open(eid) and (not unlock_on or why):
+                off[eid] = NO_UNLOCK if not unlock_on else why
+                skipped_events.append((ev.get("name") or eid, "locked"))
+        if skipped_events:
+            self.log("Skipped:\n" + "\n".join(f"  {label} - {reason}" for label, reason in skipped_events))
 
         def farm():
             for eid, q in todo:

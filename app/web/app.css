@@ -110,6 +110,7 @@ main{display:grid;grid-template-columns:320px minmax(0,1fr) 270px;gap:12px;paddi
 /* messages */
 .rc h2{font-size:14px;font-weight:700;padding:8px 12px;background:var(--p2)}
 .msg{padding:7px 12px;border-top:1px solid var(--line);font-size:13px;overflow-wrap:anywhere}
+.msg span{white-space:pre-line}
 .msg time{display:block;font-size:12px;color:var(--mut);font-weight:600}
 .msg.bad time{color:var(--red)}.msg.bad span{color:#ff8a8a}
 .msg.good span{color:var(--grn)}

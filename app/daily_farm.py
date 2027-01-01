@@ -287,16 +287,32 @@ class DailyFarm(VcrFarm):
         return self.scanner.on_quest_list()
 
     def go_list(self, kind):
-        """To Daily Quests or Event Quest (they're the same screen, so it always goes through
-        Quest > Event and presses the list's button)."""
-        nav = self.navigator
-        nav.go("quests: event")
-        if not nav.forward([LIST_BUTTON[kind]]):
-            raise RuntimeError(f"couldn't open the {kind} list")
-        if not self.wait_for(self.on_chapter_list, 10):
-            raise RuntimeError(f"the {kind} list didn't open")
-        self.open_list = kind
-        self.sleep(0.15)
+        """To Daily Quests or Event Quest: if already on the chapter list, open the Event hub
+        overlay via OtherQuest/EventQuest and press the tab directly (never going via Home)."""
+        if self.on_chapter_list():
+            if self.list_now() == kind:
+                self.open_list = kind
+                return
+            hub = self.scanner.find("OtherQuest/EventQuest")
+            if hub:
+                self.press(hub, "Event")
+                self.wait_for(lambda: self.scanner.find(LIST_BUTTON[kind]) is not None, 5)
+        if not self.scanner.find(LIST_BUTTON[kind]):
+            self.navigator.go("quests: event")
+        step = LIST_BUTTON[kind]
+        end = time.time() + 12 * self.lag
+        pressed = 0.0
+        while time.time() < end:
+            if self.on_chapter_list():
+                self.open_list = kind
+                self.sleep(0.15)
+                return
+            btn = self.scanner.find(step)
+            if btn and time.time() - pressed > 1.2:
+                self.press(btn, f"{kind} list")
+                pressed = time.time()
+            self.sleep(0.15)
+        raise RuntimeError(f"the {kind} list didn't open")
 
     def known_lists(self):
         """{banner id: the list it sits in} - the built-in stages, this run's, the saved scan's.
@@ -375,13 +391,27 @@ class DailyFarm(VcrFarm):
             if row:
                 return row
         self.open_banner = None
+        own = self.list_of(spec)
         if self.on_stage_list():
-            self.scanner.back_to_event_list()
-        for kind in self.tries_for(self.list_of(spec), self.list_now()):
+            if own and self.open_list and own != self.open_list and self.scanner.find("OtherQuest/EventQuest"):
+                self.go_list(own)
+            else:
+                self.scanner.back_to_event_list()
+                self.sleep(0.6)
+                self.scanner.wait_banners()
+        for kind in self.tries_for(own, self.list_now()):
             if self.on_stage_list():
                 self.scanner.back_to_event_list()
             if kind:
                 self.go_list(kind)
+            if self.on_chapter_list():
+                hit = self.chapter_counts().get((spec["id"], norm(spec["title"])))
+                if hit and hit[0] >= hit[1]:
+                    used, limit = hit
+                    self.runlog.note(spec["key"], used, limit, True)
+                    self.counts[spec["key"]] = (used, limit)
+                    self.on_counts(dict(self.counts))
+                    raise StageDone(f"{spec['name']}: already done today ({used}/{limit})")
             try:
                 self.scanner.open_event(spec["id"])
             except RuntimeError as e:
@@ -613,6 +643,31 @@ class DailyFarm(VcrFarm):
             for kind in ([only[1]] if only else [k for k, _ in daily_model.LISTS]):
                 self.status(f"Daily: reading {dict(daily_model.LISTS)[kind]}")
                 self.go_list(kind)
+                chs = self.scanner.chapters()
+                if chs and any(ch.get("row") or ch.get("id") for ch in chs):
+                    for order, ch in enumerate(chs):
+                        cid = ch.get("row") or ch.get("id")
+                        if not cid or (only and cid != only[0]):
+                            continue
+                        qs = ch.get("quests") or []
+                        rows = [{"title": q.get("title") or q.get("name") or "",
+                                 "ap": q.get("ap") or None,
+                                 "per_day": q.get("limit") or None,
+                                 **({"sub": q["name"]} if q.get("title") and q.get("name")
+                                    and q["name"] != q["title"] else {})}
+                                for q in qs if q.get("title") or q.get("name")]
+                        banner = daily_model.make_banner(
+                            cid, kind, rows, ch.get("name") or "",
+                            other=not rows, order=order)
+                        if ch.get("name"):
+                            banner["name"] = ch["name"]
+                        n += 1
+                        stages = len(banner["stages"])
+                        self.log(f"  {banner['name']}: " + (
+                            "can't be added" if banner["kind"] == "other" else
+                            f"{stages} stage{'s' * (stages != 1)}"))
+                        self.on_scan(banner)
+                    continue
                 texts = self.banner_texts()
                 ids = [only[0]] if only else list(texts)
                 for cid in ids:
@@ -648,6 +703,24 @@ class DailyFarm(VcrFarm):
             engine.close(self)
 
     # ---------- one stage ----------
+    def chapter_counts(self):
+        """{(row_or_id, title_or_name): (used, limit)} from 'chapters' when on_chapter_list()."""
+        if not self.on_chapter_list():
+            return {}
+        out = {}
+        for ch in self.scanner.chapters() or ():
+            keys = [k for k in (ch.get("row"), ch.get("id")) if k]
+            for q in ch.get("quests") or ():
+                lim = q.get("limit") or 0
+                used = q.get("used") or 0
+                if lim <= 0:
+                    continue
+                for k in keys:
+                    for label in (q.get("title"), q.get("name")):
+                        if label:
+                            out[(k, norm(label))] = (used, lim)
+        return out
+
     def stage(self, spec):
         name, ap = spec["name"], spec.get("ap") or "?"
         try:
@@ -940,8 +1013,8 @@ class DailyFarm(VcrFarm):
                 break
             els = self.state()[1]
         # whatever came up (the stage list, a popup, home): open_stage finds its way from there
-        self.wait_for(lambda: self.on_stage_list() or self.on_chapter_list()
-                      or self.navigator.where() is not None, 8)
+        if not self.wait_for(lambda: self.on_stage_list() or self.on_chapter_list(), 8):
+            self.wait_for(lambda: self.navigator.where() is not None, 4)
         self.sleep(0.5)
 
     # ---------- the whole run ----------
