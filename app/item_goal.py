@@ -262,15 +262,25 @@ def parse_drops(reply):
         out.append({"node": int(node.group(1)), "name": name, "got": got, "owned": owned})
     return out
 
+def mission_drops():
+    """The loot items shown on a Quest Details / mission screen, read through the mod:
+    [{"node", "name", "got": None, "owned"}]. None if no quest loot screen is open."""
+    items_reply = mod_send("itemsof droplist/window/viewport/content", timeout=6.0)
+    if not items_reply or not items_reply.startswith("ok"):
+        return None
+    drops = parse_drops(items_reply)
+    for d in drops:
+        d["got"] = None   # mission screen shows possible drops, not an earned count
+    return drops or None
 
 def results_drops():
     """The drops on the results screen showing now, read through the mod (every entry, even
     ones scrolled out of view): see parse_drops. None if no drop list is showing or the mod
     doesn't answer."""
     reply = mod_send(f"itemsof {DROP_LIST}", timeout=6.0)
-    if not reply or not reply.startswith("ok"):
-        return None
-    return parse_drops(reply)
+    if reply and reply.startswith("ok"):
+        return parse_drops(reply)
+    return mission_drops()
 
 
 def got_owned(texts):
@@ -488,7 +498,8 @@ class GoalWatch:
         now, readings = time.time(), []
         if self.named and now - self.poll_at >= GOAL_POLL:
             self.poll_at = now
-            drops = results_drops()
+            reply = mod_send(f"itemsof {DROP_LIST}", timeout=6.0)
+            drops = parse_drops(reply) if reply and reply.startswith("ok") else None
             if drops:   # a drop list with named entries is showing
                 if now - self.last > GOAL_GAP:   # a new results screen
                     self.read, self.absent = False, False

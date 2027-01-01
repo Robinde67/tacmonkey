@@ -492,10 +492,13 @@ class GenesisFarm(ModClient):
                     self.log("  A question was showing - Cancel")
                 self.tap((ok["x"], ok["y"]))
             elif "GenesisQuestConfirm" in here or "QuestDetail" in here:
+                # Wait until the popup's own buttons are active and done sliding in
+                self.wait_for(lambda: any(("GenesisQuestConfirm" in e["path"] or "QuestDetail" in e["path"])
+                                          and e["top"] and e["on"] for e in self.elements()), 1.0)
                 self.tap(OUTSIDE)
             else:
                 return
-            self.wait_for(lambda: self.probe(OUTSIDE) != here, 2.5)
+            self.wait_for(lambda: self.probe(OUTSIDE) != here, 0.6)
             self.sleep(SETTLE)
 
     def notice(self):
@@ -509,10 +512,52 @@ class GenesisFarm(ModClient):
         m = re.search(r"mIname=([^,>]+)", self.inspect((LIST_X, y)))
         return m.group(1) if m else None
 
+    def sync_genesis_chapters(self, chs):
+        """Record any Genesis stages already at used >= limit in self.counter from 'chapters'."""
+        if not chs or self.counter is None:
+            return
+        by_ch = {}
+        for d in load_data(self.mode).values():
+            for st in d.get("stages") or ():
+                by_ch[(st["chapter_iname"].upper(), int(st["hard"]))] = st
+        want_tag = "HA" if self.mode == "hard" else "EX"
+        for ch in chs:
+            ciname = (ch.get("id") or "").upper()
+            qs = [q for q in (ch.get("quests") or ())
+                  if re.match(rf"^QE_EV_GENESIS_{want_tag}_\d+$", q.get("id") or "")]
+            for hard_idx, q in enumerate(qs, 1):
+                lim, used = q.get("limit") or 0, q.get("used") or 0
+                st = by_ch.get((ciname, hard_idx))
+                if not st or lim <= 0:
+                    continue
+                key = self.day_key(st)
+                if used >= lim:
+                    self.counter.note(key, used, lim)
+                elif key in self.counter.done:
+                    self.counter.done.pop(key, None)
+                    self.counter.save()
+
     def open_chapter(self, iname):
         self.go_genesis()
+        chs = self.chapters()
+        if chs:
+            self.sync_genesis_chapters(chs)
+            hit = next((ch for ch in chs if (ch.get("id") or "").upper() == iname.upper()), None)
+            if hit is not None:
+                v = round(max(0.0, min(1.0, 1.0 - int(hit.get("i", 0)) / max(1, len(chs) - 1))), 4)
+                self.send(f"scroll {LIST_X} {SLOTS[1]} {v}")
+                self.sleep(0.25)
+                for y in SLOTS:
+                    if self.chapter_in_slot(y) == iname:
+                        self.tap((LIST_X, y))
+                        if not self.wait_for(lambda: "GenesisQuestEventTop" in self.probe(QUEST_BTN), 15):
+                            raise RuntimeError(f"{iname}: chapter page didn't open")
+                        import map_scan
+                        if not map_scan.MapScanner(self).open_map():
+                            raise RuntimeError(f"{iname}: quest map didn't open")
+                        return self.set_mode()
         self.send(f"scroll {LIST_X} {SLOTS[1]} 1")
-        self.sleep(0.4)
+        self.sleep(0.2)
         for _ in range(9):
             for y in SLOTS:
                 if self.chapter_in_slot(y) == iname:
@@ -539,7 +584,7 @@ class GenesisFarm(ModClient):
                 self.wait_for(lambda: self.inspect(DIFF) != pics, 2.5)
                 self.sleep(SETTLE)   # the nodes redraw
             else:
-                self.sleep(0.5)
+                self.sleep(0.2)
         raise RuntimeError(f"couldn't switch the map to {self.label}")
 
     def popup_title(self):
@@ -586,7 +631,7 @@ class GenesisFarm(ModClient):
             if not btn:
                 return v
             self.press(btn)
-            self.sleep(0.4)
+            self.sleep(0.08)
             if self.slider_value() == v:   # didn't move: limit reached
                 return v
         return self.slider_value()
@@ -1066,7 +1111,7 @@ class GenesisFarm(ModClient):
                 continue
             if not self.dismiss_popup():
                 close_popups()
-            self.sleep(0.5)
+            self.sleep(0.15)
         raise RuntimeError(f"{name}: didn't get back to the event after playing")
 
     def back_to_map(self, key, on_map, close_popups):
@@ -1237,19 +1282,26 @@ class GenesisFarm(ModClient):
             self.stage_units = shared_owners(data)
         self.check_retreat()
         name = "Genesis farm" if self.mode == "hard" else "Ex Genesis farm"
-        if self.counter is not None:   # straight to the stages left today
-            done = [s for s in order if self.counter.finished(self.day_key(s), SKIPS)]
-            if done:
-                self.log(f"{name}: {len(done)} stage{'s' if len(done) != 1 else ''} already "
-                         f"done today - "
-                         f"{', '.join(s['stage'] for s in done)}")
-                order = [s for s in order if s not in done]
         self.log(f"{name}{' (playing on auto)' if self.autoplay else ''}: {', '.join(units) or 'your own stages'} -> "
                  f"{len(order)} {self.label} stages"
                  f"{' (solo stages only)' if solo and self.mode == 'hard' else ''}: "
                  f"{', '.join(s['stage'] for s in order)}")
 
         def farm():
+            nonlocal order
+            if self.counter is not None:
+                self.go_genesis()
+                chs = self.chapters()
+                if chs:
+                    self.sync_genesis_chapters(chs)
+                done = [s for s in order if self.counter.finished(self.day_key(s), SKIPS if self.mode == "hard" else 1)]
+                if done:
+                    order = [s for s in order if s not in done]
+                    left_chs = {s["chapter"] for s in order}
+                    done_chs = list(dict.fromkeys(
+                        f"ch{s['chapter']} {s['chapter_name']}" for s in done if s["chapter"] not in left_chs))
+                    if done_chs:
+                        self.say("Skipped:\n" + "\n".join(f"  {c} - done" for c in done_chs), "muted")
             chapter = None
             for st in order:
                 if self.wait_if_paused():
@@ -1260,10 +1312,20 @@ class GenesisFarm(ModClient):
                             chapter = None
                         self.source = f"Genesis · {st['chapter_name']}"   # titled by the page
                         self.stage_from, self.playing = time.time(), False
+                        if self.counter is not None and self.counter.finished(self.day_key(st), SKIPS if self.mode == "hard" else 1):
+                            break
                         if st["chapter"] != chapter:
                             chapter = None
                             self.log(f"ch{st['chapter']} {st['chapter_name']}")
                             self.open_chapter(st["chapter_iname"])
+                            if self.counter is not None and self.counter.finished(self.day_key(st), SKIPS if self.mode == "hard" else 1):
+                                done_now = list(dict.fromkeys(
+                                    f"ch{s['chapter']} {s['chapter_name']}" for s in order
+                                    if self.counter.finished(self.day_key(s), SKIPS if self.mode == "hard" else 1)))
+                                if done_now:
+                                    self.say("Skipped:\n" + "\n".join(f"  {c} - done" for c in done_now), "muted")
+                                self.go_genesis()
+                                break
                             chapter = st["chapter"]
                         self.farm_stage(st)
                         break

@@ -112,11 +112,11 @@ class Box:
                                   key=lambda kv: -int(kv[0][2:])))   # newest chapter first
         self._stages = {eid: self._event_stages(eid, ev)
                         for eid, ev in self.live.get("events", {}).items()}
-        self.chapters = {}   # {"gen16": its name}, in story order
+        self.chapters = {}   # {"gen16": its name}, newest chapter first
         found = {}
         for st in genesis_farm.plan(self.gdata, list(self.gdata)):
             found.setdefault((st["chapter"], st["chapter_name"]), []).append(st)
-        for (n, name), stages in sorted(found.items()):
+        for (n, name), stages in sorted(found.items(), key=lambda kv: -kv[0][0]):
             self.chapters[f"gen{n}"] = chapter_title(name)
             self._stages[f"gen{n}"] = self._chapter_stages(stages)
         self.in_events = {}   # {unit: the events it drops in}
@@ -192,36 +192,50 @@ class Box:
         if save:
             self.s.save()
 
+    def _ch_active(self, ch, d=None):
+        """A Genesis chapter runs when its chapter checkbox is ticked, or (for multi-unit chapters)
+        when it has wanted units ticked."""
+        d = d or self.setup(ch)
+        if len(self.units_of(ch)) <= 1:
+            return d["on"]
+        return d["on"] or bool(d["want"])
+
     def plan(self, eid, d=None):
         """What a run does with each stage: the stage, "want" (the wanted units it drops), "others"
-        (how many it also drops), "auto" (what the units and the shared stages' setting say) and
-        "on" (that, or the player's own tick)."""
+        (how many it also drops), "auto" (whether the stage is included by default) and "on"
+        (that, or the player's own tick)."""
         d = d or self.setup(eid)
-        want, out = set(d["want"]), []
+        solo_ch = eid in self.chapters and len(self.units_of(eid)) <= 1
+        want = set() if solo_ch else set(d["want"])
+        out = []
+        ch_all = eid in self.chapters and d["on"]
         for st in self._stages.get(eid, ()):
-            mine = [u for u in d["want"] if u in st["units"]]
+            mine = [u for u in d["want"] if u in st["units"]] if not solo_ch else []
             others = len(set(st["units"]) - want)
-            auto = d["ex"] if st["ex"] else bool(mine) and not (others and d["way"] == "leave")
+            if ch_all:
+                auto = not (mine and others and d["way"] == "leave")
+            else:
+                auto = d["ex"] if st["ex"] else bool(mine) and not (others and d["way"] == "leave")
             out.append({**st, "want": mine, "others": others, "auto": auto,
                         "on": d["pick"].get(st["key"], auto)})
         return out
 
     def keys(self, eid):
-        """The stage keys a run farms in this event (or chapter; "genesis": its ticked chapters)."""
+        """The stage keys a run farms in this event (or chapter; "genesis": its active chapters)."""
         if eid == GENESIS:
-            return {k for ch in self.chapters if self.setup(ch)["on"] for k in self.keys(ch)}
+            return {k for ch in self.chapters if self._ch_active(ch) for k in self.keys(ch)}
         return {st["key"] for st in self.plan(eid) if st["on"]}
 
     def genesis_stages(self):
         """The Genesis stages a run farms ("16-1"), in story order."""
-        return [st["short"] for ch in self.chapters if self.setup(ch)["on"]
+        return [st["short"] for ch in self.chapters if self._ch_active(ch)
                 for st in self.plan(ch) if st["on"]]
 
     def retreat_in(self, eid):
         """The units a retreat waits for in this event, or None: it doesn't retreat there.
         For "genesis": {stage: its chapter's units}, as each chapter has its own setup."""
         if eid == GENESIS:
-            return {st["short"]: back for ch in self.chapters if self.setup(ch)["on"]
+            return {st["short"]: back for ch in self.chapters if self._ch_active(ch)
                     for back in [self.retreat_in(ch)] if back
                     for st in self._stages[ch]} or None
         d = self.setup(eid)
@@ -250,7 +264,12 @@ class Box:
         d = self.setup(eid)
         had = bool(d["want"] or d["ex"])
         d["want"] = [u for u in d["want"] if u != unit] + ([unit] if on else [])
-        if on:
+        if eid in self.chapters:
+            if on and d["on"] and "way" not in _dict(_dict(self.s.get("box_events")).get(eid)):
+                d["way"] = "retreat"
+            if on and not any(self._ch_active(c) for c in self.chapters):
+                self.s["box_genesis"] = True
+        elif on:
             self._wake(eid, d)
             self._first_unlock(eid, d, here or unit in self.mains(eid))
         elif had and not d["want"] and not d["ex"]:
@@ -264,7 +283,7 @@ class Box:
     def _wake(self, eid, d):
         """Something was ticked in it: it's farmed. Genesis Hard, switched off in the list, comes on
         with its first chapter - not when others are ticked, which the player switched off with it."""
-        if eid in self.chapters and not d["on"] and not any(self.setup(c)["on"] for c in self.chapters):
+        if eid in self.chapters and not d["on"] and not any(self._ch_active(c) for c in self.chapters):
             self.s["box_genesis"] = True
         d["on"] = True
 
@@ -281,10 +300,14 @@ class Box:
         if eid in self._stages:
             d = self.setup(eid)
             d["want"] = self.units_of(eid) if on else []
-            d["on"] = d["on"] if on else self._still_on(eid, d)
-            if on:
-                self._wake(eid, d)
-                self._first_unlock(eid, d, True)
+            if eid in self.chapters:
+                if on and not any(self._ch_active(c) for c in self.chapters):
+                    self.s["box_genesis"] = True
+            else:
+                d["on"] = d["on"] if on else self._still_on(eid, d)
+                if on:
+                    self._wake(eid, d)
+                    self._first_unlock(eid, d, True)
             self._put(eid, d)
 
     def set_ex_stages(self, eid, on):
@@ -305,12 +328,19 @@ class Box:
             self._put(eid, {**self.setup(eid), "unlock": bool(on)})
 
     def tick_event(self, eid, on):
-        """The tick in the list. One with nothing to farm can't be ticked. Genesis Hard's switches
-        all of it off and on, its chapters' own ticks stay."""
+        """The tick in the list. Genesis chapters can be ticked directly to farm all their
+        stages; other events need something to farm."""
         if eid == GENESIS:
             if not on or self.keys(eid):
                 self.s["box_genesis"] = bool(on)
                 self.s.save()
+        elif eid in self.chapters:
+            d = self.setup(eid)
+            if on:
+                self._wake(eid, d)
+                if d["want"] and "way" not in _dict(_dict(self.s.get("box_events")).get(eid)):
+                    d["way"] = "retreat"
+            self._put(eid, {**d, "on": bool(on)})
         elif eid in self._stages and (not on or self.keys(eid)):
             d = self.setup(eid)
             if on:
@@ -421,7 +451,7 @@ class Box:
     def farmed(self, eid):
         """Whether a run does it: ticked, not hidden, and a chapter only with Genesis Hard on."""
         if eid in self.chapters:
-            return self.setup(eid)["on"] and self.genesis_on() and not self.look(GENESIS)["hide"]
+            return self._ch_active(eid) and self.genesis_on() and not self.look(GENESIS)["hide"]
         if eid == GENESIS:
             return any(self.farmed(ch) and self.keys(ch) for ch in self.chapters)
         return self.setup(eid)["on"] and not self.look(eid)["hide"]
@@ -439,7 +469,7 @@ class Box:
         """The units a run farms it for."""
         if eid != GENESIS:
             return self.setup(eid)["want"]
-        return list(dict.fromkeys(u for ch in self.chapters if self.setup(ch)["on"]
+        return list(dict.fromkeys(u for ch in self.chapters if self._ch_active(ch)
                                   for u in self.setup(ch)["want"]))
 
     def who(self, eid):
@@ -663,17 +693,35 @@ class Box:
         for st in plan:
             st["left"], st["picked"] = c.left(st["key"], st["max"]), st["key"] in d["pick"]
         on, farmed = [st for st in plan if st["on"]], self.farmed(eid)
+        all_units = self.units_of(eid)
+        retreat_u = self.retreat_in(eid) or set()
         units = []
-        for u in self.units_of(eid):
+        solo_ch = eid in self.chapters and len(all_units) <= 1
+        for u in all_units:
             home = self.in_events[u]
             chapters = sum(e in self.chapters for e in home)
-            units.append({"unit": u, "on": u in d["want"], "main": u in mains, "pic": pics.get(u),
-                          "where": self._where(u, plan), "stages": sum(u in st["units"] for st in plan),
+            u_stages = [st for st in plan if u in st["units"]]
+            if solo_ch:
+                lit = d["on"]
+            elif eid in self.chapters:
+                lit = (u in d["want"] and any(st["on"] for st in u_stages)) or (
+                    d["on"] and any(
+                        st["on"] and not (
+                            bool(set(st["units"]) & retreat_u) and u not in retreat_u
+                        ) for st in u_stages
+                    )
+                )
+            else:
+                lit = u in d["want"]
+            units.append({"unit": u, "on": u in d["want"], "lit": lit, "main": u in mains, "pic": pics.get(u),
+                          "where": self._where(u, plan), "stages": len(u_stages),
+                          "solo": len(all_units) <= 1,
                           "events": len(home), "wanted_in": sum(u in self.setup(e)["want"] for e in home),
                           "word": "chapter" if chapters == len(home) else "place" if chapters else "event"})
         return {"eid": eid, "kind": self.kind(eid), "name": self.name(eid), "game_name": self.game_name(eid),
                 "group": KIND_NAMES[self.kind(eid)], "chapter": eid in self.chapters, "new": self.is_new(eid),
-                "on": d["on"], "farmed": farmed and bool(on), "want": d["want"], "units": units,
+                "on": d["on"], "active": self._ch_active(eid, d) if eid in self.chapters else d["on"],
+                "farmed": farmed and bool(on), "want": d["want"], "units": units,
                 "way": d["way"], "ex": d["ex"], "ex_stages": sum(st["ex"] for st in plan), "stages": plan,
                 "picked": len(on), "todo": sum(st["left"] > 0 for st in on) if farmed else 0,
                 "retreats": bool(self.retreat_in(eid)), "unlock": self.unlocks(eid),
@@ -689,10 +737,10 @@ class Box:
         total = lambda k: sum(ch[k] for ch in chs)  # noqa: E731
         return {"eid": GENESIS, "kind": GENESIS, "name": self.name(GENESIS), "game_name": "Genesis Hard",
                 "group": KIND_NAMES[GENESIS], "chapter": False, "chapters": chs, "new": False,
-                "on": self.genesis_on() and any(ch["on"] for ch in chs), "farmed": self.farmed(GENESIS),
+                "on": self.genesis_on() and any(ch["active"] for ch in chs), "farmed": self.farmed(GENESIS),
                 "want": self.wanted(GENESIS), "units": list(units.values()), "way": "farm", "ex": False,
-                "ex_stages": 0, "stages": [], "picked": sum(ch["picked"] for ch in chs if ch["on"]),
-                "todo": total("todo"), "retreats": any(ch["retreats"] and ch["on"] for ch in chs),
+                "ex_stages": 0, "stages": [], "picked": sum(ch["picked"] for ch in chs if ch["active"]),
+                "todo": total("todo"), "retreats": any(ch["retreats"] and ch["active"] for ch in chs),
                 "unlock": False, "state": "", "party": self.genesis_party()}
 
     def view(self):

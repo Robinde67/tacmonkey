@@ -86,8 +86,8 @@ class ShopScanner(GenesisFarm):
         return kind
 
     def title(self):
-        texts = self.texts(self.inspect(TITLE_AT))
-        return next((t for t in texts if t and not t.isdigit()), "")
+        texts = [t.split(",")[0].strip() for t in self.texts(self.inspect(TITLE_AT))]
+        return next((t for t in texts if t and not t.replace(",", "").isdigit()), "")
 
     def read_open(self, kind, coins_text):
         part = COIN_WINDOW if kind == "coin" else LINEUP_WINDOW
@@ -282,7 +282,8 @@ class ShopBuyer(ShopScanner):
             raise RuntimeError(f"pressed {r[3:]} instead of {what}")
 
     def amount(self):
-        nums = [t for t in self.texts(self.inspect(AMOUNT_AT)) if t.replace(",", "").isdigit()]
+        nums = [t.split(",")[0].strip() for t in self.texts(self.inspect(AMOUNT_AT))]
+        nums = [t for t in nums if t.replace(",", "").isdigit()]
         return int(nums[0].replace(",", "")) if nums else None
 
     def set_amount(self, n):
@@ -307,7 +308,8 @@ class ShopBuyer(ShopScanner):
         return self.find(path_end=CONFIRM_CLOSE)
 
     def coins_now(self):
-        nums = [t for t in self.texts(self.inspect(COINS_AT)) if t.replace(",", "").isdigit()]
+        nums = [t.split(",")[0].strip() for t in self.texts(self.inspect(COINS_AT))]
+        nums = [t for t in nums if t.replace(",", "").isdigit()]
         return int(nums[0].replace(",", "")) if nums else None
 
     def buy_one(self, row, coins):

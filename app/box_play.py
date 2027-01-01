@@ -149,7 +149,16 @@ class BoxPlayer(box_retreat.RetreatMixin, daily_farm.DailyFarm):
 
     def leave_result(self, els):
         self.count_run()
-        super().leave_result(els)
+        self.press_end(els, daily_farm.LEAVE_ENDS, "End Quest")
+        for _ in range(4):
+            self.sleep(0.5)
+            st, now = self.state()
+            if st != "result":
+                break
+            self.press_end(now, daily_farm.LEAVE_ENDS, "End Quest")
+        self.wait_for(lambda: self.farm.on_map() or self.on_stage_list()
+                      or self.navigator.where() is not None, 8)
+        self.sleep(0.5)
 
     # ---------- shards ----------
     def count_run(self):

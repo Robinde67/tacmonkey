@@ -145,7 +145,7 @@ class EventScanner(ModClient):
                 if not b:
                     raise RuntimeError("not on an event screen - open Quest > Event first")
                 self.tap((b["x"], b["y"]))
-            self.sleep(2.0)
+            self.sleep(0.5)
         raise RuntimeError("couldn't get back to the event list")
 
     # ---------- event list ----------
@@ -153,7 +153,36 @@ class EventScanner(ModClient):
         anchor = self.find(which + "/contents/viewport/list/")
         if anchor:
             self.send(f"scroll {anchor['x']:.4f} {anchor['y']:.4f} {v}")
-            self.sleep(0.6)
+            self.sleep(0.15)
+
+    def all_events(self):
+        """Every banner in ChapterList top-to-bottom via 'chapters' in memory (no scrolling or
+        scene-wide UI scan); falls back to elements(usable=False) on older mods."""
+        chs = self.chapters()
+        if chs and any(ch.get("row") for ch in chs):
+            n = max(1, len(chs) - 1)
+            self.chapter_meta = {}
+            ordered = []
+            for i, ch in enumerate(chs):
+                cid = ch.get("row") or ch.get("id")
+                if not cid:
+                    continue
+                self.chapter_meta[cid] = ch
+                self.noted().setdefault(cid, round(1.0 - i / n, 4))
+                ordered.append((cid, ch))
+            return ordered
+        seen = {}
+        for e in self.elements(usable=False):
+            m = LIST_ENTRY.search(e["path"])
+            if m:
+                cid = m.group(1)
+                if cid not in seen or e["y"] < seen[cid]["y"]:
+                    seen[cid] = e
+        ordered = sorted(seen.items(), key=lambda kv: kv[1]["y"])
+        n = max(1, len(ordered) - 1)
+        for i, (cid, _) in enumerate(ordered):
+            self.noted().setdefault(cid, round(1.0 - i / n, 4))
+        return ordered
 
     def visible_events(self):
         out = {}
@@ -163,9 +192,9 @@ class EventScanner(ModClient):
                 out.setdefault(m.group(1), e)
         return out
 
-    walk_at, walk_step = 1.0, 0.1   # where the last walk got to, and how far its stops were apart
+    walk_at, walk_step = 1.0, 0.10   # where the last walk got to, and how far its stops were apart
 
-    def walk_events(self, step=0.1, least=0.0125, start=1.0, end=0.0):
+    def walk_events(self, step=0.10, least=0.0125, start=1.0, end=0.0):
         """Scroll the event list from top to bottom: (scroll value, visible_events()) at each
         stop. 2.5.3: a stop that shows none of the banners of the one before went too far - on a
         long list (Event Quest, ~30 banners) a tenth of it is more than the screen shows, and a
@@ -196,10 +225,11 @@ class EventScanner(ModClient):
         return self.seen_at
 
     def stops_for(self, name):
-        """Where to look for an event, the quickest first: what shows already, where it was seen
-        last (each stage of the Daily run used to walk the ~30 banners again, 30 s a time), then
-        the whole list."""
+        """Where to look for an event, the quickest first: what shows already, its estimated or
+        last-seen scroll position from a single 'list all', then walking the list."""
         yield None, self.visible_events()
+        if name not in self.noted():
+            self.all_events()
         v = self.noted().get(name)
         if v is not None:
             for _ in range(2):   # 2.7.2: a list that has just filled jumps back to its top once
@@ -209,23 +239,17 @@ class EventScanner(ModClient):
                     break
                 self.sleep(0.8)
             yield v, here
-        # 2.7.2: on from where the last one was (the next stage's banner is usually just below it;
-        # from the top each time was ~40 scrolls, 25 s a stage), then the part above
         at = self.walk_at
         yield from self.walk_events(step=self.walk_step, start=at)
         if at < 1:
             yield from self.walk_events(step=self.walk_step, end=at)
 
     def list_events(self):
-        """Every event id in the list, top to bottom (the list is scrolled through)."""
-        seen = []
-        for _v, here in self.walk_events():
-            for name, e in sorted(here.items(), key=lambda kv: kv[1]["y"]):
-                if name not in seen:
-                    seen.append(name)
-        return seen
+        """Every event id in the list, top to bottom."""
+        ordered = self.all_events()
+        return [cid for cid, _ in ordered] if ordered else []
 
-    def settled_event(self, name, hold=0.5, timeout=4.0):
+    def settled_event(self, name, hold=0.1, timeout=4.0):
         """The event's list entry once it stays in the same place for `hold` s (a list that has
         just opened, from the home screen say, is still sliding in), or None."""
         last, since, end = None, time.time(), time.time() + timeout
@@ -400,11 +424,16 @@ class EventScanner(ModClient):
         raise RuntimeError("couldn't read the Loot of the open Quest Details")
 
     def event_choices(self, progress=None):
-        """[(event id, its first quest's title)] for the event list, so events can be told
-        apart (their banners are pictures). Ends back on the event list."""
+        """[(event id, its title)] for the event list, so events can be told apart (their
+        banners are pictures). Uses 'chapters' in memory when available; falls back to opening
+        each banner on older mods. Ends back on the event list."""
         self.back_to_event_list()
+        events = self.list_events()
+        meta = getattr(self, "chapter_meta", None) or {}
+        if events and all(cid in meta for cid in events):
+            return [(cid, meta[cid].get("name") or meta[cid].get("id") or cid) for cid in events]
         out = []
-        for name in self.list_events():
+        for name in events:
             if progress:
                 progress(name)
             self.open_event(name)

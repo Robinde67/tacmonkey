@@ -88,7 +88,7 @@ from gamewin import (
     frame_change, game_frame, key_down, mod_can_shot, mod_mismatch, mod_status,
     press_known_popup, stuck_popup, tap, window_state)
 from script_store import (
-    ACTIONS, ACTION_CHECK, AP_REFILL, EMPTY_SPOT, EVERY_PREFIX, FINISH_WAIT, REFILL_TRIES,
+    ACTIONS, ACTION_CHECK, AP_REFILL, RETREAT_GOAL, EMPTY_SPOT, EVERY_PREFIX, FINISH_WAIT, REFILL_TRIES,
     counter_names, every_script_groups, every_script_templates, grab, group_templates,
     is_start_step, list_scripts, priority_order, split_markers, step_map, step_options,
     used_actions)
@@ -434,6 +434,14 @@ def run(max_runs=None, log=print, stop=None, pause=None, on_status=None, act_swi
     goals, held = GoalWatch(script, status, say, find_button, on_goal), False
     for line in goals.describe():
         log(line)
+    retreat_watch = None
+    if RETREAT_GOAL in used_actions(script):
+        import farm_retreat
+        if status and farm_retreat.mod_ready(status):
+            retreat_watch = farm_retreat.FarmRetreat(gamewin.mod_send, mod_list, say, stop)
+            log("Retreat until item goal drops is on (will retreat from battles without a named Item goal).")
+        else:
+            log("Retreat until item goal drops is on, but needs TAC Auto Tap 1.3.6+.")
     refill = None  # the AP refill action, if this script uses it
     if AP_REFILL in used_actions(script):
         import genesis_farm  # its refill routine (imported here: it imports this file)
@@ -500,6 +508,12 @@ def run(max_runs=None, log=print, stop=None, pause=None, on_status=None, act_swi
                 "or the PC wasn't answering)")
         passed = time.time()
         fight.keep_auto()
+        if retreat_watch and goals.named:
+            if retreat_watch.check([g["name"] for g in goals.named]):
+                last_action = time.time()
+                repeat_button, warned = None, False
+                time.sleep(SCAN_INTERVAL)
+                continue
         hwnd, region = find_window()
         if region and time.time() < game_picture_until:
             frame = game_frame(region)   # Windows' picture failed a moment ago: the game's own

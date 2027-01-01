@@ -82,6 +82,11 @@ class ModClient:
 
     def inspect(self, p):
         return self.send(f"inspect {p[0]:.4f} {p[1]:.4f}", timeout=10)
+    
+    def chapters(self):
+        """All chapters/archives in memory via 'chapters' (TAC Auto Tap 1.3.7+), or None."""
+        data = ok_json(self.send("chapters", timeout=10))
+        return data if isinstance(data, list) else None
 
     def elements(self, usable=False):
         """The mod's list of pressable things on screen (entries checked: path, x, y; text, top
@@ -108,7 +113,8 @@ class ModClient:
 
     @staticmethod
     def texts(reply):
-        return [t.replace("\xa0", " ").strip() for t in re.findall(r"text:([^,\]]*)", reply)]
+        pattern = r"text:([^,\]]*)" if "QuestResultTreasureNode" in reply else r"text:(.*?)(?=, text:|\])"
+        return [t.replace("\xa0", " ").strip() for t in re.findall(pattern, reply)]
 
     def sleep(self, s):
         if self.stop.wait(s):

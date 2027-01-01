@@ -171,7 +171,9 @@ R.today = d => {
     const c = t.part ? "yel" : {done: "grn", out: "red", run: "yel", stopped: "red"}[t.st] || "off";
     const tm = t.st === "out" ? null : t.took != null ? clock(t.took) : t.st === "later" ? "" : "";
     const sm = t.st === "out" ? "" : t.start || (t.on ? "queued" : "off");
+    const pausedThis = S.poll.state === "paused" && t.kind === "chore" && S.poll.active_chore && S.poll.active_chore.cid === t.chore;
     const extra = t.st === "out" ? `<button class="btn sm red" data-act="retry" data-k="${t.id}" ${busy() ? "disabled" : ""}>Retry</button>`
+      : pausedThis ? `<button class="btn sm go" data-act="chins" data-k="${esc(t.chore)}" title="Record new steps to insert before or after step ${S.poll.active_chore.step + 1}">+ Record steps</button>`
       : d.running ? "" : `${t.kind === "chore" ? choreBtns(t) : ""}${oneBtn(t)}<span class="mv">${t.kind === "chore" ? `<button data-act="chsteps" data-k="${esc(t.chore)}" aria-label="Steps of ${esc(t.title)}" title="Its steps">≡</button>` : t.events ? `<button data-act="bxset" data-k="${esc(t.id)}" aria-label="Events of ${esc(t.title)}" title="Its events">≡</button>` : ""}${limBtn(t)}<button data-act="up" data-k="${t.id}" aria-label="Move up">↑</button><button data-act="down" data-k="${t.id}" aria-label="Move down">↓</button>${t.kind === "script" || t.kind === "chore" || t.events ? `<button data-act="rm" data-k="${t.id}" aria-label="Remove from My Day">×</button>` : ""}</span>`;
     return row({act: d.running ? null : t.kind === "daily" ? "qdaily" : "qtick", k: t.id, pos, t: esc(t.title), tip: t.st === "out" || t.st === "stopped" || t.part ? t.note : "",
       d: esc(t.st === "out" || t.st === "stopped" || t.part ? t.note || t.detail : t.detail + (t.own_mins && !(t.kind === "script" && !t.runs) ? ` · stops after ${t.mins} min` : "")),
@@ -288,6 +290,13 @@ function choreOv(d) {
       (rows || `<div class="che">${/^going/.test(S.poll.status || "") ? "Taking the game to the home screen first: wait for it." : r.here ? "No presses yet. Start the chore on the screen the game is on." : "No presses yet. The game is on the home screen: start the chore there."}</div>`) + left,
       `<button class="btn" data-act="chundo" ${r.steps.length ? "" : "disabled"} title="Take back the last step">Undo</button><span class="sp"></span><button class="btn stop" data-act="chstop">Stop recording</button>`);
     const n = r.steps.length, got = n ? `${n} step${n === 1 ? "" : "s"} recorded` : "nothing was recorded";
+    if (r.into && r.at != null) {
+      const sn = r.at + 1, label = r.at_name ? `step ${sn} (${esc(r.at_name)})` : `step ${sn}`;
+      return wrap("Insert the new steps", "Insert the new steps", got + ` · paused at ${label} of ${esc(r.into)}`,
+        rows + left, `<button class="btn" data-act="chdiscard">Discard</button>` +
+        `<button class="btn" data-act="chsave" data-w="before" title="Insert before ${label}" ${n ? "" : "disabled"}>Before step ${sn}</button>` +
+        `<button class="btn go" data-act="chsave" data-w="after" title="Insert after ${label}" ${n ? "" : "disabled"}>After step ${sn}</button>`);
+    }
     if (r.into) return wrap("Add the new steps", "Add the new steps", got + ` · they go on the end of ${esc(r.into)}`,
       rows + left, `<button class="btn" data-act="chdiscard">Discard</button><button class="btn go" data-act="chsave" ${n ? "" : "disabled"}>Add to ${esc(r.into)}</button>`);
     return wrap("Save the chore", "Save the chore", got,
@@ -333,16 +342,31 @@ function stepOpts(st, i, src) {
   out += row("Only if it shows", `<button class="tg" role="switch" aria-checked="${st.optional}" aria-label="Only if it shows" data-act="chset" data-i="${i}" data-src="${src}" data-key="optional" data-v="${st.optional ? "" : "1"}"></button>`);
   if (st.can.repeat) out += row("Again while it's there", seg("repeat", st.repeat, [[0, "Once"], [5, "Up to 5"], [20, "Up to 20"], [50, "Up to 50"]]));
   out += row("If it fails", seg("fail", st.fail, [["stop", "Stop"], ["skip", "Skip it"], ["retry", "Retry"]]));
+  if (st.can.retreat) {
+    const cur = st.retreat_items || [];
+    const chips = cur.map(x => `<span class="sh" style="font-size:12px;padding:1px 6px">${esc(x)} <button type="button" style="background:none;border:0;color:var(--mut);font-weight:700;padding-left:4px" data-act="chretreatrm" data-i="${i}" data-src="${src}" data-v="${esc(x)}" aria-label="Remove ${esc(x)}">×</button></span>`).join("");
+    out += row("Retreat until drops", `<span style="display:inline-flex;flex-wrap:wrap;gap:4px;align-items:center;justify-content:flex-end">${chips}<button class="btn sm" data-act="chretreatpick" data-i="${i}" data-src="${src}">Pick…</button></span>`);
+  }
   if (st.spends) out += row("Spending", st.allow ? `<button class="btn sm" data-act="challow" data-i="${i}" data-src="${src}" data-v="">Don't allow</button>`
     : `<button class="btn sm go" data-act="challow" data-i="${i}" data-src="${src}" data-v="1">Allow it…</button>`);
   return `<div class="chopts">${out}</div>`;
 }
 ACT.chrec = async (a, k) => { S.chname = ""; S.chst = null; const r = await call("chore_record", null, k === "here"); if (r && r.error) return toast(r.error); if (r) { S.data.today = r; draw(); } poll(); };
 ACT.chstop = async () => { S.data.today = await call("chore_record_stop"); draw(); poll(); };
-ACT.chsave = async () => { const n = ($("#chname")?.value || "").trim();
+ACT.chins = async (a, k) => {
+  const step = S.poll.active_chore ? S.poll.active_chore.step : 0;
+  S.chname = ""; S.chst = null;
+  const r = await call("chore_record", k, true, step);
+  if (r && r.error) return toast(r.error);
+  if (r) { S.data.today = r; draw(); }
+  poll();
+};
+ACT.chsave = async (a) => { const n = ($("#chname")?.value || "").trim(), where = a?.dataset?.w || "after";
+  const wasInsert = S.data.today.rec && S.data.today.rec.at != null;
   if (!n && !S.data.today.rec.into) { $("#chname")?.focus(); return toast("Give it a name first"); }
-  const r = await call("chore_save", n); if (!r) return; if (r.error) return toast(r.error);
-  S.data.today = r; S.chname = ""; if (r.chore) S.chst = r.chore; draw(); toast(r.chore ? `Added to ${r.chore.name}: press Try once to check it` : `Saved ${n}: press Try once to check it`); };
+  const r = await call("chore_save", n, where); if (!r) return; if (r.error) return toast(r.error);
+  S.data.today = r; S.chname = ""; if (r.chore && !wasInsert) S.chst = r.chore; draw();
+  toast(wasInsert ? `Inserted ${where} paused step: press Continue to resume` : r.chore ? `Added to ${r.chore.name}: press Try once to check it` : `Saved ${n}: press Try once to check it`); };
 ACT.chdiscard = async () => { S.data.today = await call("chore_discard"); S.chname = ""; draw(); };
 ACT.chtry = async (a, k) => { S.chst = null; const r = await call("chore_try", k); if (r && r.error) return toast(r.error); if (r) S.data.today = r; poll(); };
 ACT.chyes = async () => { await call("chore_answer", true); };
@@ -470,9 +494,9 @@ function boxList(d, open) {
       `<div class="tm">${e.chapters ? `<button class="chfold" data-act="bgen" aria-expanded="${!folded}" aria-label="Chapters" title="${folded ? "Show" : "Fold"} the chapters">${ICO.down}</button>` : ""}${news ? '<span class="newc">New</span>' : !run ? "" : `<span class="stack ${e.todo ? "" : "ok"}">${e.todo ? e.todo + " left" : "Done"}</span>`}` +
       `<button class="ck" role="checkbox" aria-checked="${e.on}" data-act="bev" data-k="${esc(e.eid)}" aria-label="Farm ${esc(e.name)}" title="${e.on ? "Leave it out of the run" : "Farm it"}" ${lock}></button></div></div>`;
     if (e.chapters && !folded) one += mine.map(c => `<div class="row click chap ${c.farmed ? "" : "skip"} ${open === c.eid ? "sel" : ""}" role="button" tabindex="0" data-act="bopen" data-k="${esc(c.eid)}" title="${esc(c.name)}"><span class="pos"></span>` +
-      `<div style="min-width:0"><div class="t">${esc(chShort(c))}</div><div class="d">${esc(c.new ? "not set up yet" : c.want.length ? wantText(c) + (wayText(c) ? " · " + wayText(c) : "") : c.picked ? `${plural(c.picked, "stage")} you picked` : "no unit wanted")}</div></div>` +
+      `<div style="min-width:0"><div class="t">${esc(chShort(c))}</div><div class="d">${esc(c.on ? "All stages" + (wayText(c) ? " · " + wayText(c) : "") : c.new ? "not set up yet" : c.want.length ? wantText(c) + (wayText(c) ? " · " + wayText(c) : "") : c.picked ? `${plural(c.picked, "stage")} you picked` : "no unit wanted")}</div></div>` +
       `<div class="tm">${c.new ? '<span class="newc">New</span>' : !c.farmed ? "" : `<span class="stack ${c.todo ? "" : "ok"}">${c.todo ? c.todo + " left" : "Done"}</span>`}` +
-      `<button class="ck" role="checkbox" aria-checked="${c.on}" data-act="bev" data-k="${esc(c.eid)}" aria-label="Farm ${esc(c.name)}" title="${c.on ? "Leave it out of the run" : "Farm it"}" ${lock}></button></div></div>`).join("");
+      `<button class="ck" role="checkbox" aria-checked="${c.on}" data-act="bev" data-k="${esc(c.eid)}" aria-label="Farm all stages of ${esc(c.name)}" title="${c.on ? "Stop farming all stages" : "Farm all stages"}" ${lock}></button></div></div>`).join("");
     if (e.hidden && !q) hid += one; else out += one;
   }
   if (nh && !q) out += `<button class="fold" data-act="bhid" aria-expanded="${!!S.boxHid}">${ICO.down} Hidden events (${nh}), not farmed</button>` + (S.boxHid ? hid : "");
@@ -533,18 +557,20 @@ function evHead(d, e, note, set = "") {
     `<button data-act="bmore" aria-label="More for this event" title="More" ${lock}>${ICO.more}</button></span></div>${note ? `<p>${esc(note)}</p>` : ""}${set ? `<div class="set">${set}</div>` : ""}</header>`;
 }
 
-const unitTile = (u, off) => `<div class="w ${u.on ? "" : "off"}" role="checkbox" tabindex="0" aria-checked="${u.on}" aria-label="${esc(u.unit)}" aria-disabled="${busy()}" data-act="bwant" data-k="${esc(u.unit)}" ${off}>${boxPic(u.pic)}<b title="${esc(u.unit)}">${esc(u.unit)}</b>`;
+const unitTile = (u, off, solo = false) => solo
+  ? `<div class="w ${(u.lit ?? u.on) ? "" : "off"}" aria-label="${esc(u.unit)}" ${off}>${boxPic(u.pic)}<b title="${esc(u.unit)}">${esc(u.unit)}</b>`
+  : `<div class="w ${(u.lit ?? u.on) ? "" : "off"}" role="checkbox" tabindex="0" aria-checked="${u.on}" aria-label="${esc(u.unit)}" aria-disabled="${busy()}" data-act="bwant" data-k="${esc(u.unit)}" ${off}>${boxPic(u.pic)}<b title="${esc(u.unit)}">${esc(u.unit)}</b>`;
 const wayNames = w => w.length > 2 ? "a wanted unit" : orList(w);
 
 /* Genesis Hard: every chapter on one page, simply; a chapter's name opens its own page */
 function genesisPanel(d, e) {
-  const lock = busy() ? "disabled" : "", none = !e.chapters.some(c => c.on);
-  const note = none ? "Tick the units you want from its chapters." : e.hidden ? "Hidden, so it isn't farmed." : e.on ? "" : "Switched off: the chapters keep their ticks.";
+  const lock = busy() ? "disabled" : "", none = !e.chapters.some(c => c.active);
+  const note = none ? "Tick a chapter to farm all its stages, or tick the units you want." : e.hidden ? "Hidden, so it isn't farmed." : e.on ? "" : "Switched off: the chapters keep their ticks.";
   return `<article class="ev">` + evHead(d, e, note, `<span class="fld">Team on auto ${teamSel(d, e.party, "Same as all: " + d.party)}${teamBtn("sm")}</span>`) +
     `<section class="gchs">` + e.chapters.map(c => { const shared = c.stages.some(isShared);
-      return `<div class="ch" data-ch="${esc(c.eid)}"><button class="ck" role="checkbox" aria-checked="${c.on}" data-act="bev" data-k="${esc(c.eid)}" aria-label="Farm ${esc(c.name)}" ${lock}></button>` +
+      return `<div class="ch" data-ch="${esc(c.eid)}"><button class="ck" role="checkbox" aria-checked="${c.on}" data-act="bev" data-k="${esc(c.eid)}" aria-label="Farm all stages of ${esc(c.name)}" title="${c.on ? "Stop farming all stages" : "Farm all stages"}" ${lock}></button>` +
         `<div class="cn"><button class="lnk" data-act="bopen" data-k="${esc(c.eid)}" title="Open this chapter: its stages one by one">${esc(chShort(c))}</button>${c.new ? '<span class="newc">New</span>' : ""}<small>${esc(c.name.slice(chShort(c).length + 2))}</small></div>` +
-        `<div class="cu">${c.units.map(u => unitTile(u, `data-ev="${esc(c.eid)}"`) + `<span class="ck"></span></div>`).join("")}${shared ? `<select class="inp" data-in="bchway" data-k="${esc(c.eid)}" aria-label="Shared stages of ${esc(chShort(c))}" title="Stages that also drop units you don't want" ${lock}>${[["farm", "Shared: farm them"], ["leave", "Shared: leave out"], ["retreat", "Shared: retreat"]].map(([k, t]) => `<option value="${k}" ${k === c.way ? "selected" : ""}>${t}</option>`).join("")}</select>` : ""}</div>` +
+        `<div class="cu">${c.units.map(u => unitTile(u, `data-ev="${esc(c.eid)}"`, u.solo) + (u.solo ? "" : `<span class="ck"></span>`) + `</div>`).join("")}${shared ? `<select class="inp" data-in="bchway" data-k="${esc(c.eid)}" aria-label="Shared stages of ${esc(chShort(c))}" title="Stages that also drop units you don't want" ${lock}>${[["farm", "Shared: farm them"], ["leave", "Shared: leave out"], ["retreat", "Shared: retreat"]].map(([k, t]) => `<option value="${k}" ${k === c.way ? "selected" : ""}>${t}</option>`).join("")}</select>` : ""}</div>` +
         `<span class="cl ${c.farmed && !c.todo ? "ok" : ""}">${!c.farmed ? "" : c.todo ? c.todo + " left" : "Done"}</span></div>`; }).join("") + `</section></article>`;
 }
 
@@ -552,9 +578,9 @@ function eventPanel(d, e) {
   const G = e.chapter, lock = busy() ? "disabled" : "", w = e.want, note = boxNote(e);
   let h = `<article class="ev">` + (G ? `<header class="evh"><button class="lnk mut" data-act="bopen" data-k="genesis">‹ All chapters</button><div class="nm"><h1>${esc(e.name)}</h1></div>${note ? `<p>${esc(note)}</p>` : ""}</header>` : evHead(d, e, note));
   // the units
-  h += `<section><header><h2>Wanted from this ${G ? "chapter" : "event"}</h2><span class="lks">${w.length === e.units.length ? "" : `<button class="lnk mut" data-act="bwantall" data-v="1" ${lock}>Tick all</button>`}${w.length ? `<button class="lnk mut" data-act="bwantall" data-v="" ${lock}>Clear</button>` : ""}</span></header><div class="want">` +
-    e.units.map(u => unitTile(u, "") +
-      `<small>${u.main ? "Main · " : ""}${esc(u.where || plural(u.stages, "stage"))}</small><span class="ck"></span>` +
+  h += `<section><header><h2>Wanted from this ${G ? "chapter" : "event"}</h2>${G && e.units.length <= 1 ? "" : `<span class="lks">${w.length === e.units.length ? "" : `<button class="lnk mut" data-act="bwantall" data-v="1" ${lock}>Tick all</button>`}${w.length ? `<button class="lnk mut" data-act="bwantall" data-v="" ${lock}>Clear</button>` : ""}</span>`}</header><div class="want">` +
+    e.units.map(u => unitTile(u, "", G && u.solo) +
+      `<small>${u.main ? "Main · " : ""}${esc(u.where || plural(u.stages, "stage"))}</small>` + (G && u.solo ? "" : `<span class="ck"></span>`) +
       (u.on && u.events > 1 ? `<button class="lnk mut ev" data-act="bevery" data-k="${esc(u.unit)}" data-v="${u.wanted_in < u.events ? 1 : ""}" ${lock}>${u.wanted_in < u.events ? "Tick" : "Untick"} in all ${plural(u.events, u.word)}</button>` : "") + `</div>`).join("") +
     (e.ex_stages ? `<div class="w ${e.ex ? "" : "off"}" role="checkbox" tabindex="0" aria-checked="${e.ex}" aria-label="EX stages" aria-disabled="${busy()}" data-act="bex">${boxPic("", "EX")}<b>EX stages</b><small>${plural(e.ex_stages, "stage")}</small><span class="ck"></span></div>` : "") +
     (e.units.length || e.ex_stages ? "" : '<div class="empty">No soul shards drop here.</div>') + `</div></section>`;
@@ -592,7 +618,7 @@ Object.assign(ACT, {
   bgen: () => { S.boxGen = !S.boxGen; draw(); },
   bopt: () => { S.boxOpt = !S.boxOpt; draw(); $("#bopts")?.classList.add("in"); },
   bev: async (a, k, d) => { const e = boxAll(d).find(e => e.eid === k);
-    if (!e.on && !e.picked) { S.ren = null; S.boxEv = k; draw(); return toast("Tick the units you want first"); }
+    if (!e.on && !e.picked && !/^gen\d/.test(k)) { S.ren = null; S.boxEv = k; draw(); return toast("Tick the units you want first"); }
     await boxDo("box_event", k, !e.on); },
   bwant: (a, k) => busy() || boxDo("box_want", a.dataset.ev || curEv().eid, k, a.getAttribute("aria-checked") !== "true"),
   bex: a => busy() || boxDo("box_ex", curEv().eid, a.getAttribute("aria-checked") !== "true"),
@@ -657,14 +683,21 @@ function dailyOv(d, t) {
       c: r.full ? "grn" : r.on ? "yel" : "off", cls: r.on ? "" : "skip",
       extra: r.custom ? `<button class="x" data-act="drm" data-k="${esc(r.key)}" aria-label="Remove ${esc(r.title)}" title="Remove from the list" ${busy() ? "disabled" : ""}>×</button>` : ""});
   }
-  const table = d.rows.filter(r => r.on).map(r => `<tr><td class="n l">${esc(r.title)}</td><td>${r.ap}</td><td>${r.used == null ? "–" : r.used}/${r.a}</td>` +
-    `<td><input class="inp amt rn" data-in="druns" data-k="${esc(r.key)}" inputmode="numeric" value="${r.runs ?? ""}" placeholder="${r.limit ?? "1"}" aria-label="Runs a day for ${esc(r.title)}" title="Runs a day (blank: the game's ${r.limit ? r.limit : "count"}). Never more than the game allows." ${busy() ? "disabled" : ""}></td>` +
-    `<td class="l"><select class="inp" data-in="dparty" data-k="${esc(r.key)}" aria-label="Party">${(d.parties.includes(r.party) ? d.parties : [...d.parties, r.party]).map(p => `<option ${p === r.party ? "selected" : ""}>${esc(p)}</option>`).join("")}</select></td></tr>`).join("");
+  const table = d.rows.filter(r => r.on).map(r => {
+    const ri = r.retreat_items || [];
+    const rbtns = ri.length
+      ? ri.map(n => `<button class="btn sm" style="width:max-content;font-weight:700;color:var(--yel)" data-act="dretreatpick" data-k="${esc(r.key)}" title="Click to add or remove items" ${busy() ? "disabled" : ""}>${esc(n)}</button>`).join("")
+      : `<button class="btn sm" style="width:max-content;color:var(--mut)" data-act="dretreatpick" data-k="${esc(r.key)}" title="Pick items to retreat for" ${busy() ? "disabled" : ""}>off</button>`;
+    return `<tr><td class="n l">${esc(r.title)}</td><td>${r.ap}</td><td>${r.used == null ? "–" : r.used}/${r.a}</td>` +
+      `<td><input class="inp amt rn" data-in="druns" data-k="${esc(r.key)}" inputmode="numeric" value="${r.runs ?? ""}" placeholder="${r.limit ?? "1"}" aria-label="Runs a day for ${esc(r.title)}" title="Runs a day (blank: the game's ${r.limit ? r.limit : "count"}). Never more than the game allows." ${busy() ? "disabled" : ""}></td>` +
+      `<td class="l"><select class="inp" data-in="dparty" data-k="${esc(r.key)}" aria-label="Party">${(d.parties.includes(r.party) ? d.parties : [...d.parties, r.party]).map(p => `<option ${p === r.party ? "selected" : ""}>${esc(p)}</option>`).join("")}</select></td>` +
+      `<td class="l"><div style="display:flex;flex-direction:column;align-items:flex-start;gap:3px">${rbtns}</div></td></tr>`;
+  }).join("");
   const head = `${d.left ? d.left + " left today" : d.read ? "done for today" : "today's counts not read yet"} · ${d.ticked} ticked · ${d.runs} runs, ${d.ap} AP a day · resets in ${esc(d.reset)}`;
   return `<div class="ovl" data-act="dlybg"><div class="pk dly" role="dialog" aria-modal="true" aria-label="Daily stages">` +
     `<div class="pkh"><h2>Daily stages</h2><span>${head}</span>${t ? tg("dlyon", t.on, "In " + esc(dayName()), `data-k="${esc(t.id)}"`) : ""}</div>` +
     `<div class="pkbody"><div class="pkl scroll">${list || '<div class="pkhint">No stages yet: press + Add stages.</div>'}</div>` +
-    `<div class="pkr dlr"><div class="scroll grow">${table ? `<table class="tbl"><thead><tr><th class="l">Party for each ticked stage</th><th>AP</th><th>Today</th><th>Runs</th><th class="l">Party</th></tr></thead><tbody>${table}</tbody></table>` : '<div class="pkhint">Tick stages on the left: each gets its party here (Keep current: the game\'s own pick).</div>'}</div>` +
+    `<div class="pkr dlr"><div class="scroll grow" style="overflow-x:auto">${table ? `<table class="tbl"><thead><tr><th class="l">Party for each ticked stage</th><th>AP</th><th>Today</th><th>Runs</th><th class="l">Party</th><th class="l">Retreat for</th></tr></thead><tbody>${table}</tbody></table>` : '<div class="pkhint">Tick stages on the left: each gets its party here (Keep current: the game\'s own pick).</div>'}</div>` +
     `<div class="dlo">${tg("dopt", d.leaves, "Use leaves", 'data-k="leaves"')}${tg("dopt", d.restore, "Put my party back", 'data-k="restore"')}${tg("dopt", d.home, "Home after", 'data-k="home"')}</div></div></div>` +
     `<div class="pkf"><button class="btn" data-act="pkopen">+ Add stages</button><button class="btn" data-act="run" data-k="daily_read" ${busy() ? "disabled" : ""}>Read from game</button>${teamBtn()}` +
     `<span class="sp"></span><button class="btn" data-act="dlyclose">Close</button></div></div></div>`;
@@ -936,6 +969,68 @@ document.addEventListener("click", async e => {
     case "pkadd": { const n = S.picker.ticks.size; S.data.daily = await call("daily_add", [...S.picker.ticks]); S.picker = null; draw();
       return toast(n === 1 ? "Added 1 stage (ticked)" : `Added ${n} stages (ticked)`); }
     case "dtick": { const r = S.data.daily.rows.find(r => r.key === k); S.data.daily = await call("daily_tick", k, !r.on); return draw(); }
+    case "dretreatpick": {
+      const rowObj = S.data.daily.rows.find(r => r.key === k) || {};
+      const cur = rowObj.retreat_items || [];
+      const c = await call("retreat_choices") || {live: [], saved: []};
+      if (!cur.length && !c.live.length && !c.saved.length)
+        return toast("Open the Quest Details window or finish a quest to see its drops first.");
+      const items = [
+        ...(cur.length ? [`<div class="mh">Selected (click to remove)</div>`,
+          ...cur.map(n => `<button data-act="dretreattog" data-k="${esc(k)}" data-v="${esc(n)}">✓ ${esc(n)} <small>remove</small></button>`),
+          `<button class="red" data-act="dretreatclear" data-k="${esc(k)}" data-close>Clear all</button>`] : []),
+        ...(c.live.filter(n => !cur.includes(n)).length ? [`<div class="mh">From open game screen</div>`,
+          ...c.live.filter(n => !cur.includes(n)).map(n => `<button data-act="dretreattog" data-k="${esc(k)}" data-v="${esc(n)}">+ ${esc(n)}</button>`)] : []),
+        ...(c.saved.filter(n => !cur.includes(n)).length ? [`<div class="mh">From script item goals</div>`,
+          ...c.saved.filter(n => !cur.includes(n)).map(n => `<button data-act="dretreattog" data-k="${esc(k)}" data-v="${esc(n)}">+ ${esc(n)}</button>`)] : [])
+      ];
+      return popMenu(a, items.join(""), true);
+    }
+    case "dretreattog": {
+      const rowObj = S.data.daily.rows.find(r => r.key === k) || {};
+      const cur = rowObj.retreat_items || [], v = a.dataset.v;
+      const next = cur.includes(v) ? cur.filter(x => x !== v) : [...cur, v];
+      S.data.daily = await call("daily_retreat", k, next); draw();
+      const btn = document.querySelector(`[data-act="dretreatpick"][data-k="${CSS.escape(k)}"]`);
+      if (btn && next.length) btn.click();
+      return;
+    }
+    case "dretreatclear": { S.data.daily = await call("daily_retreat", k, []); return draw(); }
+    case "chretreatrm": {
+      const i = +a.dataset.i, src = a.dataset.src, v = a.dataset.v;
+      const st = src === "rec" ? recStep(i) : S.chst.steps[i];
+      const next = (st.retreat_items || []).filter(x => x !== v);
+      return src === "rec" ? recEdit("set", st.n, next, "retreat_items") : chEdit("set", i, next, "retreat_items");
+    }
+    case "chretreatpick": {
+      const i = +a.dataset.i, src = a.dataset.src;
+      const st = src === "rec" ? recStep(i) : S.chst.steps[i];
+      const cur = st.retreat_items || [];
+      const c = await call("retreat_choices") || {live: [], saved: []};
+      if (!cur.length && !c.live.length && !c.saved.length)
+        return toast("Open the Quest Details window or finish a quest to see its drops first.");
+      const items = [
+        ...(cur.length ? [`<div class="mh">Selected (click to remove)</div>`,
+          ...cur.map(n => `<button data-act="chretreatrm" data-i="${i}" data-src="${src}" data-v="${esc(n)}" data-close>✓ ${esc(n)} <small>remove</small></button>`),
+          `<button class="red" data-act="chretreatclear" data-i="${i}" data-src="${src}" data-close>Clear all</button>`] : []),
+        ...(c.live.filter(n => !cur.includes(n)).length ? [`<div class="mh">From open game screen</div>`,
+          ...c.live.filter(n => !cur.includes(n)).map(n => `<button data-act="chretreatadd" data-i="${i}" data-src="${src}" data-v="${esc(n)}" data-close>+ ${esc(n)}</button>`)] : []),
+        ...(c.saved.filter(n => !cur.includes(n)).length ? [`<div class="mh">From script item goals</div>`,
+          ...c.saved.filter(n => !cur.includes(n)).map(n => `<button data-act="chretreatadd" data-i="${i}" data-src="${src}" data-v="${esc(n)}" data-close>+ ${esc(n)}</button>`)] : [])
+      ];
+      return popMenu(a, items.join(""));
+    }
+    case "chretreatadd": {
+      const i = +a.dataset.i, src = a.dataset.src, v = a.dataset.v;
+      const st = src === "rec" ? recStep(i) : S.chst.steps[i];
+      const next = [...new Set([...(st.retreat_items || []), v])];
+      return src === "rec" ? recEdit("set", st.n, next, "retreat_items") : chEdit("set", i, next, "retreat_items");
+    }
+    case "chretreatclear": {
+      const i = +a.dataset.i, src = a.dataset.src;
+      const st = src === "rec" ? recStep(i) : S.chst.steps[i];
+      return src === "rec" ? recEdit("set", st.n, [], "retreat_items") : chEdit("set", i, [], "retreat_items");
+    }
     case "dopt": { const cur = a.querySelector(".tg").getAttribute("aria-checked") === "true"; S.data.daily = await call("daily_opt", k, !cur); return draw(); }
     case "shop": return load("shops", k);
     case "show": S.shopShow = k; return load("shops", d.key);
@@ -1046,12 +1141,12 @@ const REDRAW = new Set(["start", "done", "task", "state", "goal", "shop", "box",
 async function poll() {
   const p = await call("poll", S.seq);
   if (!p) return;
-  const prev = S.poll.state;
+  const prev = S.poll.state, prevCh = S.poll.active_chore && S.poll.active_chore.cid;
   S.poll = p;
   S.seq = p.seq;
   if (p.offer) offerScript(p.offer);
   if (p.kind === "script" && p.job) S.lastRun = {job: p.job, runs: p.runs, elapsed: p.elapsed};
-  let redraw = prev !== p.state;
+  let redraw = prev !== p.state || prevCh !== (p.active_chore && p.active_chore.cid);
   const box = $("#msgs");
   for (const ev of p.events) {
     if (REDRAW.has(ev.kind)) redraw = true;

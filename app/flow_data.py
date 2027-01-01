@@ -236,12 +236,15 @@ def pick_spot():
         frame = game_frame(region)
     if frame is None:
         sys.exit("Captured a black frame - make sure the game is open and not minimized.")
+    fh, fw = frame.shape[:2]
+    scale = 0.8
+    view = cv2.resize(frame, (int(fw * scale), int(fh * scale)), interpolation=cv2.INTER_AREA)
     x, y, w, h = cv2.selectROI("Drag a small box on the spot to press, ENTER to save, C to cancel",
-                               frame, showCrosshair=True)
+                               view, showCrosshair=True)
     cv2.destroyAllWindows()
     if w == 0 or h == 0:
         return None
-    return (x + w / 2) / frame.shape[1], (y + h / 2) / frame.shape[0]
+    return (x + w / 2) / view.shape[1], (y + h / 2) / view.shape[0]
 
 
 def tap_point(button, hit, size, spots):

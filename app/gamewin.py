@@ -43,7 +43,10 @@ def hotkeys():
     p, q = hotkey_names()
     return HOTKEYS[p], HOTKEYS[q]
 user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
-user32.SetProcessDPIAware()
+try:
+    user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+except (AttributeError, OSError):
+    user32.SetProcessDPIAware()
 user32.WindowFromPoint.argtypes = [wintypes.POINT]
 user32.WindowFromPoint.restype = wintypes.HWND
 user32.GetAncestor.restype = wintypes.HWND
