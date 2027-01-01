@@ -316,15 +316,17 @@ class DailyFarm(VcrFarm):
         return kind if kind in LIST_BUTTON else self.known_lists().get(spec["id"])
 
     def list_now(self):
-        """The list on screen, "daily" or "event" (they look alike): by the banners showing, else
-        the one opened last. None: neither is open, or it can't be told."""
+        """The list on screen, "daily" or "event" (they look alike): by the one opened last,
+        else the banners showing. None: neither is open, or it can't be told."""
         if not self.on_chapter_list():
             return None
+        if self.open_list:
+            return self.open_list
         known = self.known_lists()
         kinds = [known[b] for b in self.scanner.wait_banners() if b in known]
         if kinds:
             return max(set(kinds), key=kinds.count)
-        return self.open_list
+        return None
 
     def tries_for(self, own, now):
         """The lists to look for a stage in, in order (None: the one already open). own: the
@@ -442,15 +444,10 @@ class DailyFarm(VcrFarm):
         return out
 
     def banner_texts(self):
-        """Every banner in the open list, top to bottom: {id: its text} (scrolled through).
-        Where each was seen is kept in self.banner_at (the scroll value), to open it in one go."""
-        seen = {}
-        self.banner_at = {}
-        for v, here in self.scanner.walk_events():   # 2.5.3: no gaps between the stops
-            for cid, e in sorted(here.items(), key=lambda kv: kv[1]["y"]):
-                seen.setdefault(cid, event_scan.clean(e.get("text") or ""))
-                self.banner_at.setdefault(cid, v)
-        return seen
+        """Every banner in the open list, top to bottom: {id: its text} via a single 'list all'."""
+        ordered = self.scanner.all_events()
+        self.banner_at = dict(self.scanner.noted())
+        return {cid: event_scan.clean(e.get("text") or "") for cid, e in ordered}
 
     # ----- 2.1: one banner as steps on the engine -----
     def read_banner_steps(self, cid, kind, text, order):
