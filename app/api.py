@@ -1803,16 +1803,25 @@ class Api(EditorMixin, DevMixin):
             b = daily_model.find(store, script) if script else None
             only = (b["id"], b["list"]) if b else None
 
-            def got(banner, r):
-                daily_model.put_banner(store, banner)
+            def scan_job(r):
+                dirty = False
+
+                def got(banner):
+                    nonlocal dirty
+                    daily_model.put_banner(store, banner)
+                    dirty = True
+
                 try:
-                    daily_model.save(store)
-                except OSError as e:
-                    r.log(f"Daily: couldn't save the scan ({e})", "bad")
-                r.put("daily")
-            return self._runner.start(
-                "daily_scan", "Daily: reading banners",
-                lambda r: self._daily_farm(r, [], on_scan=lambda bn: got(bn, r)).scan_banners(only))
+                    return self._daily_farm(r, [], on_scan=got).scan_banners(only)
+                finally:
+                    if dirty:
+                        try:
+                            daily_model.save(store)
+                        except OSError as e:
+                            r.log(f"Daily: couldn't save the scan ({e})", "bad")
+                        r.put("daily")
+
+            return self._runner.start("daily_scan", "Daily: reading banners", scan_job)
         if kind == "shop_buy":   # script = the shop's key; only with buying switched on
             if not self._s.flag("shop_buy"):
                 return False
