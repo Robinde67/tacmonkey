@@ -52,8 +52,13 @@ MOVES = {
 
 
 class FakeScanner:
+    mem = None                         # {list: what the mod's "chapters" says}; None: an older mod
+
     def __init__(self, g):
         self.g = g
+
+    def chapters(self):
+        return self.mem and self.mem[self.g.kind]
 
     def on_event_list(self):
         return self.g.at == "events"
@@ -206,7 +211,7 @@ class ScanFarm(Farm):
         self.read, self.stop_after = [], stop_after
 
     def go_list(self, kind):
-        self.kind = kind
+        self.kind = self.g.kind = kind
         self.g.at = "events"
 
     def banner_texts(self):   # Daily Quests: b1, b2; Event Quest: b3
@@ -288,10 +293,15 @@ def t_soul_shard_stages_are_named_by_unit():
 
 class LongList(event_scan.EventScanner):
     """A list of n banners 0.245 of the screen apart, as Event Quest's (2026-12-18: ~30); only
-    those between y 0.2 and 0.92 count as on screen. No mod."""
+    those between y 0.2 and 0.92 count as on screen. mem: what the mod's "chapters" (1.3.7) says,
+    None for an older one."""
+    mem = None
 
     def __init__(self, n):
         self.n, self.v, self.stops = n, 1.0, []
+
+    def chapters(self):
+        return self.mem
 
     def elements(self, usable=True):
         return []                      # no message box up
@@ -315,14 +325,26 @@ def t_long_list_has_no_gaps():
     list apart left gaps on a long list."""
     for n in (3, 12, 24, 30, 45, 80):   # the old eleven stops missed 12 of 45, 48 of 80
         sc = LongList(n)
-        got = sc.list_events()
+        got = list(dict.fromkeys(b for _v, here in sc.walk_events() for b in here))
         assert got == [f"b{i:02d}" for i in range(n)], (n, got)
         assert sc.stops[-1] == 1 and len(sc.stops) <= 50, (n, len(sc.stops))   # ~0.6 s each
+
+
+def t_the_list_is_read_from_memory():
+    """Mod 1.3.7: every banner in one answer, without a scroll, and about where each one is."""
+    ids = [f"b{i:02d}" for i in range(30)]
+    sc = LongList(30)
+    sc.mem = [{"i": i, "row": b, "id": b, "name": b} for i, b in enumerate(ids)]
+    assert sc.list_events() == ids and sc.stops == [], sc.stops
     f = daily_farm.DailyFarm.__new__(daily_farm.DailyFarm)
-    f.scanner = LongList(30)
-    texts = f.banner_texts()
-    assert list(texts) == [f"b{i:02d}" for i in range(30)] and texts["b07"] == "banner 7"
-    assert all(0 <= f.banner_at[c] <= 1 for c in texts)
+    f.scanner = sc
+    assert list(f.banner_texts()) == ids
+    assert f.banner_at["b00"] == 1 and f.banner_at["b29"] == 0 and 0.4 < f.banner_at["b15"] < 0.6
+    for b in ("b00", "b17", "b29"):        # opened: one scroll, straight to it
+        sc.stops = []
+        sc.scroll_list(None, 1.0)
+        here = next(here for _v, here in sc.stops_for(b) if b in here)
+        assert here and len(sc.stops) <= 3, (b, sc.stops)
 
 
 def t_runs_a_day_caps_a_stage():
@@ -484,6 +506,7 @@ def _playing(states, **kw):
     f.status, f.log = (lambda *a: None), (lambda m, *a: f.logs.append(m))
     f.nudge = f.on_result = f.leave_result = lambda *a: None
     f.done_runs, f.counts, f.reads = 0, {}, {}
+    f._retreat_watch, f._retreat_want = None, []      # stage() sets them: no retreating here
     f.clock = types.SimpleNamespace(time=lambda: f.t[0])
     for k, v in kw.items():
         setattr(f, k, v)
@@ -656,9 +679,11 @@ def t_the_stages_own_list_comes_first():
     shown = {"x1": {}}
     f.scanner = types.SimpleNamespace(wait_banners=lambda: shown)
     f.on_chapter_list = lambda: True
-    assert f.list_now() == "event"          # what shows beats what was opened last
+    assert f.list_now() == "daily"          # the one opened last
+    f.open_list = None
+    assert f.list_now() == "event"          # not known: by the banners that show
     shown = {"unknown": {}}
-    assert f.list_now() == "daily"
+    assert f.list_now() is None
     f.on_chapter_list = lambda: False
     assert f.list_now() is None
     # a stage saved without its list (Spirit Forest, live 2026-12-20): the scan knows it
@@ -801,7 +826,8 @@ def t_no_attempts_left_today():
     f.party_stages, opened = [{"name": "Seal"}, spec], []
     f.first_party, f.rows = "Team 4", [spec]
 
-    def open_stage(s):
+    def open_stage(s, allow_done=False):
+        assert allow_done              # a used-up stage's team screen still opens
         opened.append(s["name"])
         if s is spec:
             raise daily_farm.StageDone("x")
@@ -877,6 +903,75 @@ def t_open_event_has_no_gaps():
         raise AssertionError("opened a banner that isn't there")
     except RuntimeError as e:
         assert "not in the event list" in str(e)
+
+
+SHARD = "Featuring {} Soul Shards"
+
+
+def _shards(*used):
+    """What "chapters" says of a Featuring Soul Shards banner: (unit, used) of 7 each."""
+    return [{"row": "k5", "id": "k5", "name": "Featuring Soul Shards", "quests": [
+        {"title": "Featuring Soul Shards", "name": SHARD.format(u), "ap": 32, "used": n, "limit": 7}
+        for u, n in used]}]
+
+
+def _opening(chs, **kw):
+    """A DailyFarm on the open Event Quest list, as far as open_stage needs it."""
+    import types
+    f = daily_farm.DailyFarm.__new__(daily_farm.DailyFarm)
+    f.open_banner, f.open_list, f.counts, f.rows, f.noted = None, "event", {}, [], []
+    f.on_stage_list, f.on_chapter_list = (lambda: False), (lambda: True)
+    f.list_of = lambda s: "event"
+    f.go_list = f.on_counts = f.sleep = f.press = lambda *a: None
+    f.stage_rows, f.wait_for, f.find_row = (lambda: [1]), (lambda fn, t: fn()), (lambda *a: {"x": 0, "y": 0})
+    f.runlog = types.SimpleNamespace(note=lambda *a: f.noted.append(a))
+    f.scanner = types.SimpleNamespace(chapters=lambda: chs, open_event=lambda i: None)
+    for k, v in kw.items():
+        setattr(f, k, v)
+    return f
+
+
+def t_each_shard_stage_has_its_own_count():
+    """PR 67: the stages of a Featuring Soul Shards banner share their title, and the last one's
+    count was taken for all: Natsume at 5/7 was skipped for Helene's 7/7 (2027-01-01)."""
+    f = _opening(_shards(("Natsume", 5), ("Zechs", 0), ("Helene", 7)))
+    spec = lambda u: {"key": u, "id": "k5", "name": u, "title": "Featuring Soul Shards",  # noqa: E731
+                      "sub": SHARD.format(u), "list": "event"}
+    assert f.open_stage(spec("Natsume")) and f.open_stage(spec("Zechs")) and f.noted == []
+    try:
+        f.open_stage(spec("Helene"))
+        raise AssertionError("7/7 was opened")
+    except daily_farm.StageDone:
+        assert f.noted == [("Helene", 7, 7, True)], f.noted
+    assert f.open_stage({**spec("Helene"), "sub": None})     # whose it is isn't known: not skipped
+
+
+def t_party_goes_back_when_all_is_used_up():
+    """PR 67: with every stage used up no team screen was opened, and the party stayed changed."""
+    now = ["Team 9"]
+    spec = {"key": "s", "id": "k5", "name": "Helene", "title": "Featuring Soul Shards",
+            "sub": SHARD.format("Helene"), "list": "event"}
+    f = _opening(_shards(("Helene", 7)), party_stages=[spec], first_party="Team 4", log=lambda *a: None,
+                 party_button=lambda: 1, party_now=lambda: now[0], find=lambda **k: {}, team_el=lambda: None,
+                 set_party=lambda p: now.__setitem__(0, p))
+    f.put_party_back()
+    assert now == ["Team 4"], now
+
+
+def t_scan_from_memory():
+    """Mod 1.3.7: the scan takes the banners and their stages from "chapters" and opens none."""
+    daily_model.save(daily_model.empty())
+    daily_farm._open_scan.clear()
+    f, g = farm()
+    f = ScanFarm(g)
+    f.scanner.mem = {"daily": [{"id": "gold", "name": "Gold", "quests": [
+        {"title": "[1/Day]", "name": "Treasure Chamber", "ap": 30, "used": 1, "limit": 3}]},
+        {"id": "folder", "name": "A folder", "quests": []}], "event": _shards(("Natsume", 5), ("Helene", 7))}
+    assert f.scan_banners() == "Read." and f.read == ["gold", "folder", "k5"] and g.taps == [], (f.read, g.taps)
+    b = {b["id"]: b for b in daily_model.load()["banners"]}
+    assert b["folder"]["kind"] == "other" and b["k5"]["list"] == "event", b
+    assert [(s["sub"], s["ap"], s["per_day"]) for s in b["gold"]["stages"]] == [("Treasure Chamber", 30, 3)], b["gold"]
+    assert [s["sub"] for s in b["k5"]["stages"]] == [SHARD.format("Natsume"), SHARD.format("Helene")]
 
 
 def main():

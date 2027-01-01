@@ -583,17 +583,23 @@ def t_genesis_by_chapter():
     u = next(u for u in ch(v, "gen4")["units"] if u["unit"] == "Nyx")
     assert (u["events"], u["wanted_in"], u["word"]) == (3, 1, "chapter") and g(v)["on"] and g(v)["want"] == ["Nyx"]
     v = a.box_want_everywhere("Nyx", True)
-    assert a._box.genesis_stages() == ["3-4", "4-2", "5-4"], a._box.genesis_stages()
+    assert a._box.genesis_stages() == ["5-4", "4-2", "3-4"], a._box.genesis_stages()   # newest first
+    # a chapter's own tick farms all its stages; without it, those of the units ticked in it (PR 67)
+    v = a.box_event("gen4", True)
+    assert ch(v, "gen4")["on"] and a._box.genesis_stages() == ["5-4"] + [f"4-{n}" for n in range(1, 6)] + ["3-4"]
     v = a.box_event("gen4", False)
-    assert g(v)["farmed"] and not ch(v, "gen4")["farmed"] and a._box.genesis_stages() == ["3-4", "5-4"]
+    assert not ch(v, "gen4")["on"] and ch(v, "gen4")["farmed"] and a._box.genesis_stages() == ["5-4", "4-2", "3-4"]
+    v = a.box_want("gen4", "Nyx", False)   # nothing ticked in it: not farmed
+    assert g(v)["farmed"] and not ch(v, "gen4")["farmed"] and a._box.genesis_stages() == ["5-4", "3-4"]
     v = a.box_event("genesis", False)      # all of it off: the chapters keep their ticks
-    assert not g(v)["on"] and ch(v, "gen3")["on"] and not ch(v, "gen3")["farmed"] and v["left"] == 0
-    v = a.box_want("gen7", "Eulalia", True)
-    assert not g(v)["on"]                  # it was switched off with others ticked
+    assert not g(v)["on"] and ch(v, "gen3")["active"] and not ch(v, "gen3")["farmed"] and v["left"] == 0
+    v = a.box_event("gen7", True)          # a chapter of one unit has only its own tick
+    assert ch(v, "gen7")["on"] and len(a._box.keys("gen7")) == 5
     v = a.box_event("genesis", True)
-    assert v["left"] == 7 and not ch(v, "gen4")["on"]
-    for k in ("gen3", "gen5", "gen7"):
-        a.box_event(k, False)
+    assert v["left"] == 7 and not ch(v, "gen4")["active"]
+    a.box_event("gen7", False)
+    for k in ("gen3", "gen5"):
+        a.box_want(k, "Nyx", False)
     a.box_event("genesis", False)
     assert g(a.box_want("gen1", "Yna Ku", True))["on"]   # the first one ticked: it comes on
     assert not a._box.look("gen1")["fav"] and not a.box_fav("gen1", True) is None and not a._box.look("gen1")["fav"]
@@ -614,7 +620,7 @@ def t_genesis_carried_over_by_chapter():
         assert a._box.farmed("genesis") is not bool(more) and "genesis" not in a._s["box_events"]
         assert ("genesis|16-3" in a._box.keys("gen16")) is not bool(more)
     a = _boxed(genesis_units=["Yna Ku"], genesis_counts={"Yna Ku": 4})   # of its stages in all chapters
-    assert a._box.genesis_stages() == ["1-1", "1-3", "2-2", "2-4"], a._box.genesis_stages()
+    assert a._box.genesis_stages() == ["2-2", "2-4", "1-1", "1-3"], a._box.genesis_stages()
     a = _boxed(genesis_units=["Yna Ku"], genesis_solo=True, box_off=["genesis"])
     assert a._box.setup("gen1")["way"] == "leave" and a._box.setup("gen1")["on"] and a._box.jobs() == []
 
@@ -701,13 +707,15 @@ def t_box_run_does_what_the_page_says():
             made.clear()
             a._box.reload(_live())
             keys = a._box.keys("e1")
-            gkeys = ["3-3"] + [f"13-{n}" for n in range(1, 6)] + ["16-1", "16-3", "16-4", "16-5"]
+            gkeys = ["16-1", "16-3", "16-4", "16-5"] + [f"13-{n}" for n in range(1, 6)] + ["3-3"]
             order = [j[1] for j in a._box.jobs()]
+            assert "a1" in order
+            order.remove("a1")      # locked in the archive and not to be unlocked: not even opened
             gamewin.mod_status = lambda: f"pong {version} 1x1"
             assert a._box_work(a._runner) == "Finished."
             got = dict(zip(order, made))
             assert got["e1"] == (["Orion"], {"ex": {"e1"}, "own": {"e1": keys}}, waits, 7, False), got["e1"]
-            assert len(keys) == 3 and got["a1"][2] is None and got["a1"][4] is False
+            assert len(keys) == 3 and len(made) == len(order), made
             units, own, back = got[None][:3]
             assert sorted(units) == ["Helene", "Mira", "Nimul"] and own == {"own": gkeys}, got[None]
             assert back == (waits and {f"16-{n}": {"Helene"} for n in range(1, 6)}), back
@@ -1707,10 +1715,10 @@ def t_goal_number_while_paused():
 def t_average_a_run():
     """2.8: what a run gives on average this session, runs without the item included."""
     ig, gid = _goal_script("GoalAvg", name="Apple", count=100)
-    real, clock, drops = (ig.time, ig.results_drops), [1000.0], [None]
+    real, clock, drops = (ig.time, ig.mod_send, ig.parse_drops), [1000.0], [None]
     import types
     ig.time = types.SimpleNamespace(time=lambda: clock[0], localtime=time.localtime, strftime=time.strftime)
-    ig.results_drops = lambda: drops[0]
+    ig.mod_send, ig.parse_drops = (lambda *a, **k: "ok"), (lambda reply: drops[0])
     try:
         w = ig.GoalWatch("GoalAvg", "pong 1.3.5", lambda m: None, None)
         owned = 10
@@ -1729,7 +1737,7 @@ def t_average_a_run():
         ig.GoalWatch("GoalAvg", "pong 1.3.5", lambda m: None, None)          # only a new reading
         assert ig.load_goals("GoalAvg")[0]["runs"] == 6                      # starts it afresh
     finally:
-        ig.time, ig.results_drops = real
+        ig.time, ig.mod_send, ig.parse_drops = real
 
 
 def t_shop_favourites():
@@ -1948,6 +1956,50 @@ def t_what_keeps_the_window_from_opening():
         assert "boom" in w.app_config.ERROR_LOG.read_text(encoding="utf-8")
     finally:
         w.webview2_version, w.loader_version, w.main, w.box, webbrowser.open = keep
+
+
+def t_genesis_counts_are_of_the_right_stage():
+    """PR 67: the game numbers Genesis by story chapter (HA_0901: chapter 9), the app by part (17-1):
+    the day's counts from "chapters" went to other stages."""
+    import types
+    import genesis_farm
+    f = genesis_farm.GenesisFarm(mode="hard", log=lambda *a: None)
+    noted = []
+    f.counter = types.SimpleNamespace(done={}, note=lambda *a: noted.append(a), save=lambda: None)
+    quest = lambda i, used, most: {"id": f"QE_EV_GENESIS_{i}", "used": used, "limit": most}  # noqa: E731
+    chs = [{"id": "GENESIS_09_1", "quests": [quest("0901", 0, 0), quest("HA_0901", 3, 3), quest("HA_0902", 1, 3),
+                                             quest("EX_0902", 1, 1)]},
+           {"id": "GENESIS_03_2", "quests": [quest(f"HA_03{n:02d}", 3 * (n == 8), 3) for n in range(6, 11)]}]
+    f.sync_genesis_chapters(chs)
+    assert noted == [("genesis|17-1", 3, 3), ("genesis|6-3", 3, 3)], noted
+    noted.clear()
+    f.mode = "extra"
+    f.sync_genesis_chapters([{"id": "GENESIS_09_1", "quests": [quest("HA_0901", 3, 3), quest("EX_0901", 0, 1),
+                                                               quest("EX_0902", 1, 1)]}])
+    assert noted == [("genesis|EX 17-2", 1, 1)], noted
+
+
+def t_chore_retreat_is_offered_on_go():
+    """PR 67: the option was built but never shown."""
+    can = lambda path: api.Api._step_view({"do": "press", "path": path, "name": ""})["can"]["retreat"]  # noqa: E731
+    assert can("PartyEditor2(Clone)/window/go") is True and can("HomeMenu(Clone)/btn_shop") is False
+
+
+def t_picked_spot_is_where_it_was_picked():
+    """PR 67: the picture to pick on is 80% of the size, and the spot was 20% off."""
+    import types
+    import flow_data
+    import numpy
+    real = flow_data.find_window, flow_data.capture, flow_data.cv2
+    flow_data.find_window = lambda: (1, (0, 0, 1000, 500))
+    flow_data.capture = lambda *a: numpy.zeros((500, 1000, 3), "uint8")
+    flow_data.cv2 = types.SimpleNamespace(
+        resize=real[2].resize, INTER_AREA=real[2].INTER_AREA, destroyAllWindows=lambda: None,
+        selectROI=lambda _n, view, **k: (view.shape[1] // 2 - 5, view.shape[0] // 4 - 5, 10, 10))
+    try:
+        assert flow_data.pick_spot() == (0.5, 0.25), flow_data.pick_spot()
+    finally:
+        flow_data.find_window, flow_data.capture, flow_data.cv2 = real
 
 
 def main():
